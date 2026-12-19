@@ -79,7 +79,7 @@ interface Props {
 
 function Verified() {
   return (
-    <span className="ext-verified" title="Reviewed for the catalog">
+    <span className="ext-verified" title="Its publisher's identity has been confirmed">
       <VerifiedIcon size={13} />
       Verified
     </span>
@@ -214,7 +214,7 @@ function Browse(p: Props & { items: Item[] }) {
         {error ? null : loading && !catalog ? (
           <p className="home-none">Reading the catalog…</p>
         ) : !rest.length ? (
-          <p className="home-none">{q ? 'Nothing matches your search.' : catalog ? 'You have everything the catalog lists.' : ''}</p>
+          <p className="home-none">{q ? 'Nothing matches your search.' : !catalog ? '' : catalog.entries.length ? 'You have everything the catalog lists.' : 'Nothing is in the catalog yet.'}</p>
         ) : null}
       </section>
     </>

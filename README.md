@@ -10,7 +10,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
 - **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
-- **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek or the OpenAI API as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can write an extension for another model.
+- **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek or the OpenAI API as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can [write an extension](docs/extensions.md) for another model.
 - **Extensions can't look around.** Each extension runs in a process of its own that can read only its own folder: it cannot open your files, write anywhere or start programs. It gets your key with each request and never keeps it.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -21,7 +21,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 
 ## Models
 
-Every AI model comes to Diptych as an extension. These are made by Anfractus:
+Every AI model comes to Diptych as an extension, from [the catalog](https://github.com/Anfractus/diptych-extensions). These are made by Anfractus:
 
 | Extension | How you connect | Billing |
 |---|---|---|
@@ -59,7 +59,7 @@ First add the models you want. Type `/extensions` to browse the catalog, pick on
 
 Every extension in the catalog is reviewed before it is listed, and its files are checked byte for byte as they download. When a newer version comes out, `/extensions` offers it. `/extensions remove claude` takes one away again; your chats and your key stay.
 
-Writing an extension of your own? Add it from its folder, for example `/extensions add extensions/example/dist` from the folder you cloned Diptych into (`npm run build` builds them all). Add only extensions you trust: one added from a folder has not been reviewed by anyone.
+Writing an extension of your own? [Writing an extension](docs/extensions.md) has everything you need. Add it from its folder, for example `/extensions add extensions/example/dist` from the folder you cloned Diptych into (`npm run build` builds them all). Add only extensions you trust: one added from a folder has not been reviewed by anyone.
 
 Then set each one up:
 
@@ -238,7 +238,7 @@ The project is a set of packages:
 |---|---|
 | `packages/protocol` | The messages the service and the apps exchange, plus shared types |
 | `packages/host` | The background chat service: keys, chat history, and running the extensions |
-| `packages/extension` | What an extension is written with: it answers Diptych's requests over stdin and stdout |
+| `packages/extension` | What an extension is written with: it answers Diptych's requests over stdin and stdout ([how to write one](docs/extensions.md)) |
 | `extensions/*` | The extensions made by Anfractus, and `extensions/example`, a starting point for your own |
 | `packages/client` | How the apps reach the chat service and diptych-core: terminals, files and changes, and finding the math in a reply |
 | `packages/tui` | The `diptych` terminal app |
