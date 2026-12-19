@@ -1,0 +1,21 @@
+{
+    "id":  "anfractus.llamacpp",
+    "name":  "llama.cpp",
+    "version":  "1.0.0",
+    "publisher":  "Anfractus",
+    "description":  "Run chat models through your local llama.cpp server. Use models you already have, including vision and reasoning models when supported.",
+    "license":  "AGPL-3.0-only",
+    "main":  "main.mjs",
+    "protocol":  1,
+    "provider":  {
+                     "mark":  "P",
+                     "billing":  "local",
+                     "auth":  {
+                                  "type":  "none"
+                              },
+                     "thinking":  true
+                 },
+    "env":  [
+                "DIPTYCH_LLAMACPP_BASE_URL"
+            ]
+}

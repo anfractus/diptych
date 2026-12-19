@@ -1,0 +1,21 @@
+{
+    "id":  "anfractus.lmstudio",
+    "name":  "LM Studio",
+    "version":  "1.0.0",
+    "publisher":  "Anfractus",
+    "description":  "Chat with models served by LM Studio on this computer. Use its available local models with streaming, pictures and reasoning when supported.",
+    "license":  "AGPL-3.0-only",
+    "main":  "main.mjs",
+    "protocol":  1,
+    "provider":  {
+                     "mark":  "S",
+                     "billing":  "local",
+                     "auth":  {
+                                  "type":  "none"
+                              },
+                     "thinking":  true
+                 },
+    "env":  [
+                "DIPTYCH_LMSTUDIO_BASE_URL"
+            ]
+}

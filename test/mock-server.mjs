@@ -34,6 +34,10 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
   const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, lastGeminiBody: null, tokenRequests: [], ollama: ollamaState() };
+  state.local = {
+    llamacpp: { down: false, auth: false, empty: false, last: null },
+    lmstudio: { down: false, auth: false, empty: false, last: null },
+  };
   let base = '';
 
   const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -69,6 +73,54 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, base);
     const p = url.pathname;
+
+    const local = /^\/(llamacpp|lmstudio)(\/.*)$/.exec(p);
+    if (local) {
+      const [, kind, endpoint] = local;
+      const current = state.local[kind];
+      if (current.down) return req.socket.destroy();
+      if (current.auth) { res.writeHead(401); return res.end('Local token needed'); }
+      const raw = kind === 'llamacpp' ? 'C:\\private\\models\\qwen3.gguf' : 'publisher/gemma-4';
+      if (endpoint === '/v1/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ data: current.empty ? [] : [
+          { id: raw, architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] } },
+          { id: 'nomic-embed-text', type: 'embedding' },
+        ] }));
+      }
+      if (endpoint === '/api/v1/models' && kind === 'lmstudio') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ models: [
+          { key: raw, type: 'llm', display_name: 'Gemma 4', capabilities: { vision: true, reasoning: { allowed_options: ['off', 'on'] } } },
+          { key: 'nomic-embed-text', type: 'embedding' },
+        ] }));
+      }
+      if (endpoint === '/v1/chat/completions') {
+        const body = JSON.parse(await readBody(req));
+        current.last = body;
+        if (body.model !== raw) {
+          res.writeHead(404);
+          return res.end();
+        }
+        sse(res);
+        const event = (data) => res.write('data: ' + JSON.stringify(data) + '\n\n');
+        if (body.messages.at(-1).content === 'drop') {
+          event({ choices: [{ delta: { content: 'Partial reply' } }] });
+          return res.end();
+        }
+        if (kind === 'llamacpp') {
+          event({ choices: [{ delta: { reasoning_content: 'Considering.' } }] });
+          event({ choices: [{ delta: { content: 'Local reply.' } }] });
+        } else {
+          event({ choices: [{ delta: { content: '<thi' } }] });
+          event({ choices: [{ delta: { content: 'nk>Considering.</th' } }] });
+          event({ choices: [{ delta: { content: 'ink>Local reply.' } }] });
+        }
+        event({ choices: [{ finish_reason: 'stop', delta: {} }] });
+        event({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 8, completion_tokens_details: { reasoning_tokens: 3 } } });
+        return res.end('data: [DONE]\n\n');
+      }
+    }
 
     if (p.startsWith('/gemini/')) {
       if (req.headers['x-goog-api-key'] !== 'test-gemini') {

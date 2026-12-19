@@ -28,6 +28,8 @@ before(async () => {
   process.env.DIPTYCH_CLAUDE_BASE_URL = `${mock.base}/claude`;
   process.env.DIPTYCH_OLLAMA_BASE_URL = `${mock.base}/ollama`;
   process.env.DIPTYCH_GEMINI_BASE_URL = `${mock.base}/gemini`;
+  process.env.DIPTYCH_LLAMACPP_BASE_URL = `${mock.base}/llamacpp`;
+  process.env.DIPTYCH_LMSTUDIO_BASE_URL = `${mock.base}/lmstudio`;
   // A key in the person's own environment: no extension may see it.
   process.env.ANTHROPIC_API_KEY = 'sk-ant-from-the-environment';
   siwc = await import('../extensions/chatgpt/lib/siwc.js');
@@ -37,7 +39,7 @@ before(async () => {
   protocol = await import('../packages/protocol/dist/index.js');
   ({ Extensions } = await import('../packages/host/dist/extensions/registry.js'));
   reg = newRegistry();
-  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example', 'ollama', 'gemini']) await reg.addLocal(built(name));
+  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example', 'ollama', 'gemini', 'llamacpp', 'lmstudio']) await reg.addLocal(built(name));
 });
 after(async () => {
   await reg?.stopAll();
@@ -64,6 +66,8 @@ const CLAUDE = 'anfractus.claude';
 const ECHO = 'anfractus.example';
 const OLLAMA = 'anfractus.ollama';
 const GEMINI = 'anfractus.gemini';
+const LLAMACPP = 'anfractus.llamacpp';
+const LMSTUDIO = 'anfractus.lmstudio';
 
 /** Sets an extension's secrets as the service keeps them. */
 function secrets(id, value, status) {
@@ -147,7 +151,7 @@ test('Extensions: manifests are checked before anything runs', () => {
 
 test('Extensions: added from folders, listed without secrets, and removed', async () => {
   const infos = reg.infos();
-  assert.deepEqual(infos.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OLLAMA, OPENAI, GEMINI].sort());
+  assert.deepEqual(infos.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OLLAMA, OPENAI, GEMINI, LLAMACPP, LMSTUDIO].sort());
   const claude = infos.find((e) => e.id === CLAUDE);
   assert.equal(claude.mark, 'C');
   assert.equal(claude.local, true);
@@ -156,9 +160,9 @@ test('Extensions: added from folders, listed without secrets, and removed', asyn
   assert.equal(infos.find((e) => e.id === ECHO).status.configured, true);
   // The list is kept, and a new registry reads it back.
   const listed = JSON.parse(fs.readFileSync(path.join(process.env.DIPTYCH_HOME, 'extensions', 'installed.json'), 'utf8'));
-  assert.equal(listed.length, 7);
+  assert.equal(listed.length, 9);
   const again = newRegistry();
-  assert.equal(again.infos().length, 7);
+  assert.equal(again.infos().length, 9);
   assert.deepEqual(again.problems, []);
   await again.stopAll();
   // A folder whose manifest is wrong is refused, and nothing is copied.
@@ -167,7 +171,7 @@ test('Extensions: added from folders, listed without secrets, and removed', asyn
   await assert.rejects(reg.addLocal(bad), /id/);
   await assert.rejects(reg.addLocal('relative/folder'), /full path/);
   fs.rmSync(bad, { recursive: true, force: true });
-  assert.equal(reg.infos().length, 7);
+  assert.equal(reg.infos().length, 9);
 });
 
 test('Extensions: the example answers, thinks, stops, and its words come clean', async () => {
@@ -803,6 +807,49 @@ test('Gemini: pictures, system instructions, thinking, usage and interrupted str
   secrets(GEMINI, { apiKey: 'bad' });
   await assert.rejects(reg.listModels(GEMINI), /did not accept/);
   secrets(GEMINI, {});
+});
+
+test('Local servers: readiness, available chat models and private model paths', async () => {
+  for (const [id, name] of [[LLAMACPP, 'llamacpp'], [LMSTUDIO, 'lmstudio']]) {
+    const state = mock.state.local[name];
+    try {
+      assert.equal((await reg.check(id)).configured, true);
+      const [model, ...others] = await reg.listModels(id);
+      assert.equal(others.length, 0);
+      assert.match(model.id, /^model-[a-f0-9]{64}$/);
+      assert.equal(model.images, true);
+      assert.equal(model.thinking, true);
+      assert.ok(!JSON.stringify(model).includes('private'));
+      state.empty = true;
+      assert.match((await reg.check(id)).detail, /No chat model/);
+      state.empty = false;
+      state.auth = true;
+      assert.match((await reg.check(id)).detail, /requires authentication/);
+      state.auth = false;
+      state.down = true;
+      assert.match((await reg.check(id)).detail, /Could not connect/);
+    } finally {
+      state.down = state.auth = state.empty = false;
+      await reg.check(id);
+    }
+  }
+});
+
+test('Local servers: stream text, split thoughts, pictures, usage and truncated replies', async () => {
+  for (const [id, name] of [[LLAMACPP, 'llamacpp'], [LMSTUDIO, 'lmstudio']]) {
+    const [model] = await reg.listModels(id);
+    const picture = { name: 'dot.png', type: 'image/png', kind: 'image', data: 'iVBORw0KGgo=' };
+    const result = await collect(chat(id, req({ model: model.id, messages: [{ role: 'user', content: 'Hello', createdAt: '', files: [picture] }] })));
+    assert.equal(result.text, 'Local reply.');
+    assert.equal(result.reasoning, 'Considering.');
+    assert.deepEqual(result.usage, { inputTokens: 12, outputTokens: 8, reasoningTokens: 3 });
+    assert.equal(result.cost, undefined);
+    const sent = mock.state.local[name].last;
+    assert.notEqual(sent.model, model.id);
+    assert.equal(sent.messages[0].content, 'Keep it short.');
+    assert.equal(sent.messages[1].content[1].image_url.url, 'data:image/png;base64,' + picture.data);
+    await assert.rejects(collect(chat(id, req({ model: model.id, messages: [{ role: 'user', content: 'drop', createdAt: '' }] }))), /before it finished/);
+  }
 });
 
 test('Extensions: removing one stops it and forgets its models', async () => {

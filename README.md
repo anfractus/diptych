@@ -31,6 +31,8 @@ Every AI model comes to Diptych as an extension, from [the catalog](https://gith
 | **Claude** | API key | Pay as you go, cost shown per message |
 | **Gemini** | API key | Free or paid tier, token usage shown |
 | **Ollama** | Run models on your computer | No API key or per-message fee for local models |
+| **llama.cpp** | Local llama-server | Local inference |
+| **LM Studio** | Local API server | Local inference |
 
 DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable `deepseek-v4-pro`. Claude includes Opus, Sonnet, Haiku and Fable. Claude, ChatGPT and OpenAI models are loaded live from your account, so new models show up as soon as they are available to you.
 
@@ -108,6 +110,16 @@ Google determines billing from your project's service tier. Diptych displays tok
 Already know the name? Enter it in the library or type `/download ollama qwen3.5:4b` in the terminal. If Ollama is your only extension that downloads models, `/download qwen3.5:4b` works too.
 
 Downloads continue when you close Diptych. Open the library again to see progress or stop a download with **Stop** or `s`. To free up space, select **Delete** and confirm, or press `x` twice. This removes the model from Ollama for every app on this computer. Your saved chats stay in Diptych.
+
+### llama.cpp
+
+Start `llama-server` on your computer with a chat model and a supported chat template. Its default local address is `127.0.0.1:8080`. Add the llama.cpp extension in Extensions or type `/extensions add llamacpp`. Choose the model when the server is ready. To use another loopback port, set `DIPTYCH_LLAMACPP_BASE_URL` before starting the Diptych service.
+
+### LM Studio
+
+Open its Developer section, start the local API server and make a chat model available. Add the LM Studio extension in Extensions or type `/extensions add lmstudio`. The default address is `127.0.0.1:1234`; set `DIPTYCH_LMSTUDIO_BASE_URL` for a different loopback port.
+
+Both extensions use your server's available models and stream replies, token usage and reasoning when the model provides them. Manage model downloads and authentication settings in the local server. These extensions currently connect to loopback endpoints without API authentication. LM Studio uses the reasoning settings of its loaded model.
 
 ## Terminals
 
@@ -254,7 +266,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] AI models as extensions, each in a process of its own that can read only its own folder
 - [x] A catalog of extensions, added in one click from Diptych
 - [x] Local models with Ollama
-- [ ] More local model providers
+- [x] More local model providers (llama.cpp, LM Studio)
 - [x] Gemini
 - [x] Images and file attachments
 - [x] Keys protected by your operating system's credential store

@@ -14,6 +14,9 @@
     { "path": "extensions/claude" },
     { "path": "extensions/ollama" },
     { "path": "extensions/gemini" },
+    { "path": "extensions/local-common" },
+    { "path": "extensions/llamacpp" },
+    { "path": "extensions/lmstudio" },
     { "path": "extensions/example" }
   ]
 }
