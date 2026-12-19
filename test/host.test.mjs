@@ -21,6 +21,7 @@ const progress = [];
 before(async () => {
   mock = await startMock({ delayMs: 1 });
   process.env.DIPTYCH_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'diptych-test-'));
+  process.env.DIPTYCH_CREDENTIAL_STORE = 'file';
   process.env.DIPTYCH_DEEPSEEK_BASE_URL = `${mock.base}/deepseek`;
   process.env.DIPTYCH_OPENAI_BASE_URL = `${mock.base}/v1`;
   process.env.DIPTYCH_OPENAI_AUTH_BASE = `${mock.base}/auth`;
@@ -1026,4 +1027,68 @@ test('Store: settings, keys, a ChatGPT sign-in and chats saved before extensions
   const onDisk = JSON.parse(fs.readFileSync(path.join(home(), 'credentials.json'), 'utf8'));
   assert.deepEqual(Object.keys(onDisk), ['extensions']);
   assert.equal(store.listChats()[0].messages[0].provider, DEEPSEEK);
+});
+
+test('Store: credentials migrate to authenticated encryption with a key held in the vault', () => {
+  resetHome();
+  const file = path.join(home(), 'credentials.json');
+  const protectedFile = path.join(home(), 'credentials.vault.json');
+  const keys = new Map();
+  const vault = {
+    read: (id) => keys.get(id),
+    write: (id, key) => keys.set(id, key),
+    remove: (id) => keys.delete(id),
+  };
+  const original = { extensions: { [OPENAI]: { secrets: { apiKey: 'sk-fake-vault-key' } }, [CHATGPT]: { secrets: { refresh_token: 'rt-test' } } } };
+  fs.writeFileSync(file, JSON.stringify(original));
+  const first = new store.CredentialStore(vault, file, false);
+  assert.deepEqual(first.load(), original);
+  assert.ok(!fs.existsSync(file));
+  const raw = fs.readFileSync(protectedFile, 'utf8');
+  const encrypted = JSON.parse(raw);
+  assert.equal(encrypted.vault, 1);
+  assert.equal(keys.size, 1);
+  assert.ok(!raw.includes('sk-fake-vault-key') && !raw.includes('rt-test') && !raw.includes(keys.get(encrypted.id)));
+  assert.deepEqual(new store.CredentialStore(vault, file, false).load(), original);
+  first.save(original);
+  const next = JSON.parse(fs.readFileSync(protectedFile, 'utf8'));
+  assert.equal(next.id, encrypted.id);
+  assert.notEqual(next.nonce, encrypted.nonce);
+  assert.deepEqual(new store.CredentialStore(vault, file, true).load(), original);
+  // An older app may write its old file again. It cannot replace the protected credentials.
+  fs.writeFileSync(file, JSON.stringify({ extensions: {} }));
+  assert.deepEqual(new store.CredentialStore(vault, file, false).load(), original);
+  assert.ok(fs.existsSync(file));
+
+  // Tampering or losing access to the vault never replaces the protected file.
+  const changed = Buffer.from(next.data, 'base64');
+  changed[0] ^= 1;
+  const corrupt = JSON.stringify({ ...next, data: changed.toString('base64') });
+  fs.writeFileSync(protectedFile, corrupt);
+  const locked = new store.CredentialStore(vault, file, false);
+  assert.deepEqual(locked.load(), {});
+  assert.throws(() => locked.save(original), /credential store/);
+  assert.equal(fs.readFileSync(protectedFile, 'utf8'), corrupt);
+  assert.ok(!store.takeStoreWarnings().join(' ').includes('sk-fake-vault-key'));
+  fs.writeFileSync(protectedFile, JSON.stringify(next));
+  keys.clear();
+  const missing = new store.CredentialStore(vault, file, true);
+  assert.deepEqual(missing.load(), {});
+  assert.throws(() => missing.save(original), /credential store/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(protectedFile, 'utf8')), next);
+});
+
+test('Store: an unavailable vault leaves legacy credentials intact and rejects new saves', () => {
+  resetHome();
+  const file = path.join(home(), 'credentials.json');
+  const unavailable = () => { throw new Error('vault unavailable'); };
+  const vault = { read: unavailable, write: unavailable, remove: unavailable };
+  const original = { extensions: { [OPENAI]: { secrets: { apiKey: 'sk-fake-legacy' } } } };
+  fs.writeFileSync(file, JSON.stringify(original));
+  const protectedStore = new store.CredentialStore(vault, file, false);
+  assert.deepEqual(protectedStore.load(), original);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), original);
+  assert.throws(() => protectedStore.save({}), /credential store/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), original);
+  assert.match(store.takeStoreWarnings().join(' '), /original credentials.json has been kept/);
 });

@@ -232,7 +232,9 @@ Everything Diptych stores lives in one folder on your computer:
 - macOS: `~/Library/Preferences/diptych/`
 - Linux: `~/.config/diptych/`
 
-`settings.json` holds your preferences, `credentials.json` holds your keys and ChatGPT session (readable only by your user), `chats/` holds your conversations, and `extensions/` the extensions you added. `service-token` lets Diptych windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `DIPTYCH_HOME` to use a different folder.
+`settings.json` holds your preferences, `credentials.vault.json` holds encrypted API keys and sign-in records, `chats/` holds your conversations, and `extensions/` the extensions you added. `service-token` lets Diptych windows prove to the background service that they belong to you, and `service.log` records when the service starts and stops (never your messages or keys). Set `DIPTYCH_HOME` to use a different folder.
+
+The credential encryption key is held by Windows Credential Manager, macOS Keychain or a Linux Secret Service keyring (using `secret-tool`). Existing credentials are encrypted automatically when you start Diptych, and the old `credentials.json` is removed after the protected file is saved. If the keyring is unavailable, unlock it and restart Diptych. On a Linux system without a keyring, install the system's libsecret tools and enable a Secret Service provider. For explicitly isolated development and testing, `DIPTYCH_CREDENTIAL_STORE=file` enables the older file-only storage format. Encrypted records require their vault key even with that setting.
 
 If one of these files is ever damaged, Diptych never overwrites it. It moves the file aside as `<name>.corrupt-<time>`, tells you where it went, and starts fresh, so your keys and chats can always be recovered.
 
@@ -255,7 +257,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [ ] More local model providers
 - [x] Gemini
 - [x] Images and file attachments
-- [ ] Keys stored in your operating system's keychain
+- [x] Keys protected by your operating system's credential store
 - [ ] Multiple ChatGPT accounts
 
 ## Development

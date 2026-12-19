@@ -270,6 +270,7 @@ export class ChatService {
         this.creds = c;
       },
       changed: () => this.broadcast('extensions.updated', { extensions: this.extensions.infos() }),
+      warning: (message) => this.warn(message),
       signinFinished: (extension, ok, message, account) => {
         this.broadcast('login.finished', { extension, ok, message, account });
         this.checkIdle();

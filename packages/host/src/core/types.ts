@@ -24,7 +24,7 @@ export interface ExtensionSecrets {
   status?: AccountStatus;
 }
 
-/** Keys and sign-ins, by extension. Only this user can read the file (0600). */
+/** Keys and sign-ins, by extension, held in memory by the service. */
 export interface Credentials {
   extensions?: Record<string, ExtensionSecrets>;
 }

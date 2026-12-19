@@ -12,6 +12,7 @@ export const paths = {
   root: base,
   settings: path.join(base, 'settings.json'),
   credentials: path.join(base, 'credentials.json'),
+  credentialsVault: path.join(base, 'credentials.vault.json'),
   chats: path.join(base, 'chats'),
   /** Installed extensions, each in its own folder, and the list of them. */
   extensions: path.join(base, 'extensions'),

@@ -88,6 +88,7 @@ before(async () => {
   env = {
     ...process.env,
     DIPTYCH_HOME: home,
+    DIPTYCH_CREDENTIAL_STORE: 'file',
     DIPTYCH_DEEPSEEK_BASE_URL: `${mock.base}/deepseek`,
     DIPTYCH_OPENAI_BASE_URL: `${mock.base}/v1`,
     DIPTYCH_OPENAI_AUTH_BASE: `${mock.base}/auth`,

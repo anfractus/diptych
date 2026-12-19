@@ -51,6 +51,7 @@ export interface RegistryDeps {
   saveCreds(c: Credentials): void;
   /** An extension was added or removed, or an account changed. */
   changed(): void;
+  warning?(message: string): void;
   signinFinished(extension: string, ok: boolean, message?: string, account?: string): void;
   /** How a model download is going. */
   progress?(state: DownloadState, chatModel?: string | null): void;
@@ -146,7 +147,7 @@ export class Extensions {
   private models = new Map<string, ModelInfo[]>();
   private streams = new Map<string, Stream>();
   private idleTimer: NodeJS.Timeout;
-  private signin?: { id: string; timer: NodeJS.Timeout };
+  private signin?: { id: string; timer: NodeJS.Timeout; saveError?: string };
   private catalog?: { index: CatalogIndex; at: number };
   private catalogReading?: Promise<CatalogIndex>;
   private installing = new Set<string>();
@@ -706,16 +707,19 @@ export class Extensions {
       try {
         this.keep(id, p.secrets, p.status);
       } catch {
-        // Nothing is kept from a malformed update.
+        const message = 'Could not save the updated sign-in securely. Check your credential store and sign in again.';
+        if (this.signin?.id === id) this.signin.saveError = message;
+        else this.deps.warning?.(message);
       }
       return;
     }
     if (method === 'signin.finished' && this.signin?.id === id) {
+      const saveError = this.signin.saveError;
       this.endSignIn();
       const l = this.find(id);
       const account = l ? this.status(l).account : undefined;
       const message = cleanLine(p.message, 500) || undefined;
-      this.deps.signinFinished(id, p.ok === true, message, account);
+      this.deps.signinFinished(id, p.ok === true && !saveError, saveError ?? message, account);
     }
   }
 

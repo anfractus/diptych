@@ -21,7 +21,7 @@ base = mock.stdout.readline().strip()
 home = tempfile.mkdtemp(prefix="diptych-tui-")
 
 env = {**os.environ, "TERM": "xterm-256color", "FORCE_COLOR": "3", "COLORTERM": "truecolor",
-       "DIPTYCH_HOME": home, "DIPTYCH_DEEPSEEK_BASE_URL": f"{base}/deepseek",
+       "DIPTYCH_HOME": home, "DIPTYCH_CREDENTIAL_STORE": "file", "DIPTYCH_DEEPSEEK_BASE_URL": f"{base}/deepseek",
        "DIPTYCH_OPENAI_BASE_URL": f"{base}/v1", "DIPTYCH_OPENAI_AUTH_BASE": f"{base}/auth",
        "BROWSER": os.path.join(ROOT, "test", "fakebin", "xdg-open"),
        "PATH": os.path.join(ROOT, "test", "fakebin") + os.pathsep + os.environ.get("PATH", "")}

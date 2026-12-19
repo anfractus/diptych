@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LEGACY_PROVIDERS, currentProvider, paths, type AccountStatus } from '@diptych/protocol';
 import type { Chat, Credentials, StoredSettings } from './types.js';
+import { createKey, decryptCredentials, encryptCredentials, systemVault, vaultUnavailable, type CredentialKey, type Vault } from './vault.js';
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
@@ -96,11 +97,83 @@ export function saveSettings(s: StoredSettings) {
   writeAtomic(paths.settings, JSON.stringify(s, null, 2));
 }
 
+/** One service owns the credentials for its data folder. */
+export class CredentialStore {
+  private key?: CredentialKey;
+  private locked = false;
+  private readonly protectedFile: string;
+
+  constructor(
+    private readonly vault: Vault = systemVault,
+    private readonly file = paths.credentials,
+    private readonly plaintext = process.env.DIPTYCH_CREDENTIAL_STORE === 'file',
+  ) {
+    this.protectedFile = file === paths.credentials ? paths.credentialsVault : `${file}.vault`;
+  }
+
+  load(): Credentials {
+    this.key = undefined;
+    this.locked = false;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.protectedFile, 'utf8'));
+      const opened = decryptCredentials(raw, this.vault);
+      this.key = opened.key;
+      if (fs.existsSync(this.file)) warnings.push('An older credentials.json also exists. The protected credentials are in use; check the older file before removing it.');
+      return opened.credentials;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.locked = true;
+        warnings.push(vaultUnavailable().message);
+        return {};
+      }
+    }
+    const raw = readJsonObject<Record<string, unknown>>(this.file) ?? {};
+    const { creds, moved } = fromLegacy(raw);
+    if (moved || (!this.plaintext && Object.keys(creds.extensions ?? {}).length)) {
+      try {
+        this.save(creds);
+      } catch {
+        // The original file still exists. Continue using the old credentials
+        // this session, and retry migration when saving or restarting.
+        warnings.push('Could not move existing credentials into protected storage. The original credentials.json has been kept. Unlock your credential store and restart Diptych.');
+      }
+    }
+    return creds;
+  }
+
+  save(credentials: Credentials): void {
+    if (this.locked || blocked.has(this.file)) throw vaultUnavailable();
+    if (this.plaintext && !this.key) {
+      writeAtomic(this.file, JSON.stringify(credentials, null, 2), 0o600);
+      return;
+    }
+    const hadKey = this.key;
+    const key = hadKey ?? createKey(this.vault);
+    try {
+      writeAtomic(this.protectedFile, JSON.stringify(encryptCredentials(credentials, key), null, 2), 0o600);
+      this.key = key;
+    } catch {
+      if (!hadKey) {
+        try { this.vault.remove(key.id); } catch { /* An unused key is harmless. */ }
+      }
+      throw new Error('Could not save protected credentials. Your previous credentials have been kept.');
+    }
+    // Commit the authenticated replacement before removing the legacy file.
+    // Only do this on initial migration, never delete a file an older app
+    // might have written since the protected store was opened.
+    if (!hadKey) {
+      try { fs.unlinkSync(this.file); }
+      catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push('Protected credentials were saved, but the old credentials.json could not be removed.');
+      }
+    }
+  }
+}
+
+const credentials = new CredentialStore();
+
 export function loadCredentials(): Credentials {
-  const raw = (readJsonObject<Record<string, unknown>>(paths.credentials) ?? {}) as Record<string, unknown>;
-  const { creds, moved } = fromLegacy(raw);
-  if (moved) saveCredentials(creds);
-  return creds;
+  return credentials.load();
 }
 
 /** What a ChatGPT sign-in kept by an older version means for chatting, as the ChatGPT extension says it. */
@@ -130,9 +203,9 @@ function fromLegacy(raw: Record<string, unknown>): { creds: Credentials; moved: 
   return { creds, moved };
 }
 
-/** Keys and sign-ins live in a file only this user can read (0600). */
+/** Keys and sign-ins are encrypted with the operating system vault's key. */
 export function saveCredentials(c: Credentials) {
-  writeAtomic(paths.credentials, JSON.stringify(c, null, 2), 0o600);
+  credentials.save(c);
 }
 
 export function newChat(): Chat {
