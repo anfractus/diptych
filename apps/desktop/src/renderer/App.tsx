@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import type { AttachmentInput, Chat, ChatSummary, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
+import type { AttachmentInput, CatalogEntry, Chat, ChatSummary, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ActivityBar, type Activity } from './ActivityBar.js';
 import { ChangesPane } from './ChangesPane.js';
 import { ChatView } from './ChatView.js';
+import { ExtensionsView, useCatalog, type ExtBusy } from './Extensions.js';
 import { FilesPane } from './FilesPane.js';
 import { Home, NoTerminal } from './Home.js';
 import { Logo, PanelIcon, ToneIcon } from './icons.js';
@@ -20,7 +21,7 @@ import { BarSlot } from './titlebar.js';
 import { useSidebarHidden, useTheme } from './theme.js';
 
 /** A section's page; the terminal section's shows the terminal open in it, if one is. */
-type MainView = { kind: 'home' } | { kind: 'chat' } | { kind: 'terminal'; ref: TermRef | null };
+type MainView = { kind: 'home' } | { kind: 'chat' } | { kind: 'terminal'; ref: TermRef | null } | { kind: 'extensions'; id: string | null };
 /** The file view goes back to where it was opened from. It belongs to the terminal section. */
 type View = MainView | { kind: 'files'; back: MainView };
 
@@ -71,8 +72,11 @@ export function App() {
   const coreMissingRef = useRef(coreMissing);
   coreMissingRef.current = coreMissing;
   const [view, setView] = useState<View>({ kind: 'home' });
-  // The terminal last shown, for coming back to the terminal section.
+  // The terminal last shown, for coming back to the terminal section; the same for an extension's page.
   const lastTerm = useRef<TermRef | null>(null);
+  const lastExt = useRef<string | null>(null);
+  const [catalog, loadCatalog] = useCatalog();
+  const [extBusy, setExtBusy] = useState<ExtBusy | null>(null);
   const [files, setFiles] = useState<FilesShown | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   // Where the settings sit over this page, while they are open.
@@ -297,6 +301,94 @@ export function App() {
     [notify],
   );
 
+  // ---------- Extensions ----------
+  const showExtensions = useCallback((id: string | null = null) => setView({ kind: 'extensions', id }), []);
+  useEffect(() => api.onShowExtensions(() => showExtensions(null)), [showExtensions]);
+
+  /** Chats go to an extension's first model. */
+  const chooseFirstModel = useCallback(async (ext: ExtensionInfo): Promise<boolean> => {
+    const models = await api.chat.call('models.list', { extension: ext.id });
+    if (!models[0]) return false;
+    await api.chat.call('settings.set', { patch: { provider: ext.id, model: models[0].id } });
+    return true;
+  }, []);
+
+  const chatWith = useCallback(
+    async (ext: ExtensionInfo) => {
+      try {
+        if (settings?.provider !== ext.id && !(await chooseFirstModel(ext))) return notify(`${ext.name} has no models to chat with yet.`, 'error');
+        newChat();
+      } catch (err) {
+        notify((err as Error).message, 'error');
+      }
+    },
+    [newChat, notify, settings?.provider, chooseFirstModel],
+  );
+
+  const installExtension = useCallback(
+    async (entry: CatalogEntry) => {
+      const had = extensions.some((e) => e.id === entry.id);
+      setExtBusy({ id: entry.id, what: 'install' });
+      try {
+        const list = await api.chat.call('extensions.install', { id: entry.id });
+        setExtensions(list);
+        const ext = list.find((e) => e.id === entry.id);
+        if (!ext) return;
+        if (had) notify(`${ext.name} is up to date, at ${ext.version}.`, 'ok');
+        else if (ext.status.configured) {
+          // With nothing else ready, chats start on it right away.
+          if (!list.find((e) => e.id === settings?.provider)?.status.configured) await chooseFirstModel(ext).catch(() => false);
+          notify(`Installed ${ext.name}. You can start chatting.`, 'ok');
+        } else if (ext.auth.type === 'apiKey') notify(`Installed ${ext.name}. Add your API key to start: Set up opens Settings.`, 'ok');
+        else if (ext.auth.type === 'signin') notify(`Installed ${ext.name}. Sign in to start: Set up opens Settings.`, 'ok');
+        else notify(`Installed ${ext.name}.${ext.status.detail ? ` ${ext.status.detail}` : ''}`, 'ok');
+      } catch (err) {
+        notify((err as Error).message, 'error');
+      } finally {
+        setExtBusy(null);
+      }
+    },
+    [extensions, notify, settings?.provider, chooseFirstModel],
+  );
+
+  const removeExtension = useCallback(
+    async (ext: ExtensionInfo) => {
+      setExtBusy({ id: ext.id, what: 'remove' });
+      try {
+        const list = await api.chat.call('extensions.remove', { id: ext.id });
+        setExtensions(list);
+        // Chats move to another extension that is ready.
+        const other = settings?.provider === ext.id ? list.find((e) => e.status.configured) : undefined;
+        if (other) await chooseFirstModel(other).catch(() => false);
+        const kept = ext.auth.type === 'apiKey' ? ' Its key stays saved, for when you add it again.' : ext.auth.type === 'signin' ? ' You stay signed in, for when you add it again.' : '';
+        notify(`Removed ${ext.name}.${kept}`, 'ok');
+      } catch (err) {
+        notify((err as Error).message, 'error');
+      } finally {
+        setExtBusy(null);
+      }
+    },
+    [notify, settings?.provider, chooseFirstModel],
+  );
+
+  const addExtensionFolder = useCallback(async () => {
+    try {
+      const name = await api.addExtensionFolder();
+      if (name) notify(`Added ${name}. Extensions from a folder are not reviewed: keep only those you trust.`, 'ok');
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    }
+  }, [notify]);
+
+  // The catalog is read the first time the section is opened; after a failure, only when asked again.
+  const catalogAsked = useRef(false);
+  const extensionsShown = view.kind === 'extensions';
+  useEffect(() => {
+    if (!extensionsShown || catalogAsked.current) return;
+    catalogAsked.current = true;
+    loadCatalog();
+  }, [extensionsShown, loadCatalog]);
+
   // Ctrl+N (⌘N on macOS) starts a chat, Ctrl+, opens the settings. A terminal with the keys keeps them.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -353,6 +445,7 @@ export function App() {
   const shownTerm = view.kind === 'terminal' ? view.ref : null;
   const shownInfo = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
   if (shownTerm) lastTerm.current = shownTerm;
+  if (view.kind === 'extensions') lastExt.current = view.id;
   const activity = activityOf(view);
   const sideShown = activity !== 'home' && !sideHidden;
 
@@ -365,7 +458,10 @@ export function App() {
     if (a !== 'home') setSideHidden(false);
     if (a === 'home') setView({ kind: 'home' });
     else if (a === 'chat') setView({ kind: 'chat' });
-    else {
+    else if (a === 'extensions') {
+      const last = lastExt.current;
+      setView({ kind: 'extensions', id: last && (extensions.some((e) => e.id === last) || catalog.catalog?.entries.some((e) => e.id === last)) ? last : null });
+    } else {
       const last = lastTerm.current;
       const known = last && groups.some((g) => g.machine === last.machine && g.terminals.some((t) => t.id === last.id));
       setView({ kind: 'terminal', ref: known ? last : null });
@@ -422,7 +518,10 @@ export function App() {
       <BarSlot.Provider value={barSlot}>
         {sideShown ? (
           <Sidebar
-            activity={activity === 'chat' ? 'chat' : 'terminal'}
+            activity={activity === 'chat' ? 'chat' : activity === 'extensions' ? 'extensions' : 'terminal'}
+            extensions={extensions}
+            shownExt={view.kind === 'extensions' ? view.id : undefined}
+            onOpenExt={showExtensions}
             groups={groups}
             coreMissing={coreMissing}
             coreSetup={coreSetup}
@@ -456,6 +555,19 @@ export function App() {
             onClosed={() => setView({ kind: 'terminal', ref: null })}
             onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
           />
+        ) : view.kind === 'extensions' ? (
+          <ExtensionsView
+            id={view.id}
+            extensions={extensions}
+            catalog={catalog}
+            busy={extBusy}
+            onOpen={showExtensions}
+            onReload={() => loadCatalog(true)}
+            onInstall={(entry) => void installExtension(entry)}
+            onRemove={(ext) => void removeExtension(ext)}
+            onAddFolder={() => void addExtensionFolder()}
+            onChat={(ext) => void chatWith(ext)}
+          />
         ) : view.kind === 'terminal' ? (
           <NoTerminal coreMissing={coreMissing} onNewTerm={() => void newTerm(undefined)} />
         ) : view.kind === 'home' ? (
@@ -472,9 +584,10 @@ export function App() {
             onNewTerm={() => void newTerm(undefined)}
             onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
             onOpenFiles={() => void openFiles('tree', undefined)}
+            onBrowseExtensions={() => showExtensions(null)}
           />
         ) : (
-          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} extensions={extensions} connected={connected} onSend={send} onStop={stop} onNotice={notify} />
+          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} extensions={extensions} connected={connected} onSend={send} onStop={stop} onNotice={notify} onBrowseExtensions={() => showExtensions(null)} />
         )}
       </BarSlot.Provider>
       <div className="notices" aria-live="polite">

@@ -10,7 +10,7 @@ import type { CoreAbsent, TermGroup } from '../shared/api.js';
 import type { Activity } from './ActivityBar.js';
 import { api } from './api.js';
 import { Card, percent, toneFor } from './cards.js';
-import { ChatIcon, FolderIcon, GearIcon, HomeIcon, NewChatIcon, PlusIcon, PulseIcon, TerminalIcon } from './icons.js';
+import { ChatIcon, ExtensionsIcon, FolderIcon, GearIcon, HomeIcon, NewChatIcon, PlusIcon, PulseIcon, TerminalIcon } from './icons.js';
 import { TermDot, mod } from './Sidebar.js';
 import { Bar } from './titlebar.js';
 import { between, compact, localCost, usd } from './usage.js';
@@ -74,6 +74,7 @@ interface Props {
   onNewTerm: () => void;
   onOpenTerm: (ref: TermRef) => void;
   onOpenFiles: () => void;
+  onBrowseExtensions: () => void;
 }
 
 function Action({ icon, title, sub, keys, onClick }: { icon: ReactNode; title: string; sub: string; keys?: string; onClick: () => void }) {
@@ -155,7 +156,11 @@ export function Home(p: Props) {
             <p>Chat with your models and run your terminals, side by side.</p>
           </header>
           <div className="home-actions">
-            <Action icon={<NewChatIcon size={18} />} title="New chat" sub={look ? `${look.name}${p.settings.model ? ` · ${p.settings.model}` : ''}` : 'Add an AI model first'} keys={`${mod()}N`} onClick={p.onNewChat} />
+            {p.extensions.length ? (
+              <Action icon={<NewChatIcon size={18} />} title="New chat" sub={look ? `${look.name}${p.settings.model ? ` · ${p.settings.model}` : ''}` : 'Pick a model in the chat'} keys={`${mod()}N`} onClick={p.onNewChat} />
+            ) : (
+              <Action icon={<ExtensionsIcon size={18} />} title="Add an AI model" sub="Diptych comes without any" onClick={p.onBrowseExtensions} />
+            )}
             <Action icon={<PlusIcon size={18} />} title="New terminal" sub={noCore ? 'Set up diptych-core first' : 'On this computer'} onClick={noCore ? () => p.onPick('terminal') : p.onNewTerm} />
             <Action icon={<FolderIcon size={18} />} title="Files" sub={noCore ? 'Set up diptych-core first' : 'In your home folder'} onClick={noCore ? () => p.onPick('terminal') : p.onOpenFiles} />
             <Action icon={<GearIcon size={18} />} title="Settings" sub="Keys, sign-in and costs" keys={`${mod()},`} onClick={() => api.openSettings()} />

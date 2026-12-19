@@ -13,7 +13,23 @@ import type { Row, Sep } from '@diptych/client/files/tree.js';
 export const HISTORY_LINES = 10_000;
 
 /** Chat service methods the window may call. Keys, sign-in and stopping the service are not among them. */
-export const CHAT_METHODS = ['state.get', 'chat.list', 'chat.get', 'chat.send', 'chat.attachment', 'chat.stop', 'chat.delete', 'settings.set', 'models.list', 'usage.summary'] as const;
+export const CHAT_METHODS = [
+  'state.get',
+  'chat.list',
+  'chat.get',
+  'chat.send',
+  'chat.attachment',
+  'chat.stop',
+  'chat.delete',
+  'settings.set',
+  'models.list',
+  'usage.summary',
+  // The catalog lists only reviewed extensions, whose files are checked against it; a folder is added only from the main process.
+  'extensions.list',
+  'extensions.catalog',
+  'extensions.install',
+  'extensions.remove',
+] as const;
 export type ChatMethod = (typeof CHAT_METHODS)[number];
 
 /** Chat service events passed on to the window. */
@@ -186,6 +202,13 @@ export interface DiptychApi {
   /** Opens the settings, where keys and sign-in live, at `page` when given. */
   openSettings(page?: SettingsPageId): void;
   closeSettings(): void;
+  /** The settings asked for the Extensions section. */
+  onShowExtensions(fn: () => void): () => void;
+  /**
+   * Lets the person pick a folder and adds the extension in it. The window never
+   * sees the path; it hears the extension's name, or null if nothing was picked.
+   */
+  addExtensionFolder(): Promise<string | null>;
   /** The settings opened (where they are) or closed (null). */
   onSettings(fn: (shown: SettingsShown | null) => void): () => void;
   /** Draws the system's window buttons in the page's colors. */
@@ -228,6 +251,8 @@ export interface SettingsApi {
   signIn(extension: string): Promise<SignInResult>;
   cancelSignIn(): Promise<void>;
   signOut(extension: string): Promise<string>;
+  /** Closes the settings and opens the Extensions section of the window. */
+  showExtensions(): void;
   save(patch: PreferencesPatch): Promise<Settings>;
   /** Tokens, replies and costs by day and model, counted from saved chats. No text. */
   usage(): Promise<UsageSummary>;

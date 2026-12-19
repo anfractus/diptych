@@ -9,7 +9,7 @@
  *
  * This file imports nothing, so extensions can use it as it is.
  */
-import type { AccountStatus, Billing, Effort, ExtensionAuth, ExtensionInfo, Role, Usage } from './types.js';
+import type { AccountStatus, Billing, CatalogEntry, Effort, ExtensionAuth, ExtensionInfo, Role, Usage } from './types.js';
 
 /** Bumped when a change would break extensions written for an older service. */
 export const EXTENSION_PROTOCOL = 1;
@@ -104,6 +104,145 @@ export function checkManifest(v: unknown): ExtensionManifest {
     provider: { mark: p.mark, billing: p.billing, auth, thinking: p.thinking, downloads: p.downloads === true },
     env: m.env as string[] | undefined,
   };
+}
+
+/** -1, 0 or 1, as version `a` is older than, the same as or newer than `b` (both 1.2.3). */
+export function compareVersions(a: string, b: string): number {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1;
+  return 0;
+}
+
+// ---------- The catalog ----------
+//
+// The catalog is one JSON file, `index.json`, listing the extensions that have
+// been reviewed. Each lists its files by address and SHA-256, so what is
+// installed is exactly what was reviewed, wherever the files are kept.
+
+export const CATALOG_SCHEMA = 1;
+
+export interface CatalogFile {
+  /** Where it goes in the extension's folder: folders separated by /. */
+  path: string;
+  url: string;
+  sha256: string;
+  size: number;
+}
+
+/** A catalog entry with what installing it takes. */
+export interface CatalogSource extends Omit<CatalogEntry, 'unsupported'> {
+  /** The EXTENSION_PROTOCOL it was written for. */
+  protocol: number;
+  files: CatalogFile[];
+}
+
+export interface CatalogIndex {
+  schema: number;
+  extensions: CatalogSource[];
+}
+
+export const CATALOG_LIMITS = { entries: 1000, files: 100, fileBytes: 50 * 1024 * 1024, totalBytes: 200 * 1024 * 1024 };
+
+const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
+// Names Windows keeps for devices, with or without an extension.
+const DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i;
+
+/** A file's place in an extension's folder: no way out of it, and a name every system can hold. */
+function filePath(v: unknown): string {
+  if (typeof v !== 'string' || v.length > 300) throw new Error('a file path is not valid.');
+  const parts = v.split('/');
+  if (parts.length > 5 || !parts.every((p) => SEGMENT.test(p) && !DEVICE.test(p) && !p.endsWith('.'))) throw new Error(`the file path ${JSON.stringify(v.slice(0, 80))} is not allowed.`);
+  return v;
+}
+
+/** An address to download from: https, or a test server on this computer when `loopback` allows it. */
+export function downloadUrl(v: unknown, loopback = false): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(String(v));
+  } catch {
+    // not an address
+  }
+  const local = url?.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]');
+  if (!url || (url.protocol !== 'https:' && !(loopback && local))) throw new Error('a file address must be https.');
+  return url.href;
+}
+
+function catalogSource(v: unknown, loopback: boolean): CatalogSource {
+  const e = record(v, 'An entry');
+  if (typeof e.id !== 'string' || !EXTENSION_ID.test(e.id)) throw new Error('its id is not valid.');
+  if (typeof e.version !== 'string' || !VERSION.test(e.version)) throw new Error('its version must look like 1.2.3.');
+  if (typeof e.mark !== 'string' || !/^[A-Z0-9]$/.test(e.mark)) throw new Error('its mark must be one capital letter or digit.');
+  if (e.billing !== 'api' && e.billing !== 'plan' && e.billing !== 'local') throw new Error('its billing must be api, plan or local.');
+  if (e.auth !== 'apiKey' && e.auth !== 'signin' && e.auth !== 'none') throw new Error('its auth must be apiKey, signin or none.');
+  if (!Number.isInteger(e.protocol) || (e.protocol as number) < 1) throw new Error('its protocol must be a whole number.');
+  if (!Array.isArray(e.files) || e.files.length < 1 || e.files.length > CATALOG_LIMITS.files) throw new Error(`it must list 1 to ${CATALOG_LIMITS.files} files.`);
+  const seen = new Set<string>();
+  let total = 0;
+  const files = e.files.map((f): CatalogFile => {
+    const r = record(f, 'A file');
+    const p = filePath(r.path);
+    // Folders that differ only in case are one folder on Windows and macOS.
+    if (seen.has(p.toLowerCase())) throw new Error(`it lists ${p} twice.`);
+    seen.add(p.toLowerCase());
+    if (typeof r.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.sha256)) throw new Error(`the SHA-256 of ${p} is not valid.`);
+    if (!Number.isInteger(r.size) || (r.size as number) < 0 || (r.size as number) > CATALOG_LIMITS.fileBytes) throw new Error(`the size of ${p} is not valid.`);
+    total += r.size as number;
+    return { path: p, url: downloadUrl(r.url, loopback), sha256: r.sha256, size: r.size as number };
+  });
+  if (!seen.has('extension.json')) throw new Error('it has no extension.json.');
+  if (total > CATALOG_LIMITS.totalBytes) throw new Error('its files are too large.');
+  const out: CatalogSource = {
+    id: e.id,
+    name: text(e.name, 'its name', 40),
+    publisher: text(e.publisher, 'its publisher', 60),
+    verified: e.verified === true,
+    description: text(e.description, 'its description', 300, 0),
+    version: e.version,
+    license: text(e.license, 'its license', 60),
+    mark: e.mark,
+    billing: e.billing,
+    auth: e.auth,
+    protocol: e.protocol as number,
+    files,
+  };
+  if (e.homepage !== undefined) out.homepage = httpsUrl(e.homepage, 'its homepage');
+  return out;
+}
+
+/**
+ * Reads a catalog. An entry that cannot be used is left out, with a line saying
+ * why, so one mistake does not hide the rest; a catalog that is not one at all
+ * is an error.
+ */
+export function checkCatalog(v: unknown, opts: { loopback?: boolean } = {}): { index: CatalogIndex; skipped: string[] } {
+  const c = record(v, 'The catalog');
+  if (c.schema !== CATALOG_SCHEMA) throw new Error(`The catalog's schema must be ${CATALOG_SCHEMA}.`);
+  if (!Array.isArray(c.extensions) || c.extensions.length > CATALOG_LIMITS.entries) throw new Error(`The catalog must list up to ${CATALOG_LIMITS.entries} extensions.`);
+  const extensions: CatalogSource[] = [];
+  const skipped: string[] = [];
+  const ids = new Set<string>();
+  c.extensions.forEach((raw, i) => {
+    const label = raw && typeof raw === 'object' && typeof (raw as { id?: unknown }).id === 'string' ? String((raw as { id: string }).id).slice(0, 80) : `entry ${i + 1}`;
+    try {
+      const e = catalogSource(raw, opts.loopback === true);
+      if (ids.has(e.id)) throw new Error('it is listed twice.');
+      ids.add(e.id);
+      extensions.push(e);
+    } catch (err) {
+      skipped.push(`${label}: ${(err as Error).message}`);
+    }
+  });
+  return { index: { schema: CATALOG_SCHEMA, extensions }, skipped };
+}
+
+/** What apps see of a catalog entry. */
+export function catalogEntry(s: CatalogSource): CatalogEntry {
+  const { protocol, files: _files, ...entry } = s;
+  if (protocol > EXTENSION_PROTOCOL) return { ...entry, unsupported: 'newer' };
+  if (protocol < EXTENSION_PROTOCOL) return { ...entry, unsupported: 'older' };
+  return entry;
 }
 
 /** What an extension keeps with the service: its key or sign-in, as it chooses. */
@@ -204,8 +343,8 @@ export function providerLook(id: string, extensions: readonly ExtensionInfo[]): 
   return { name, mark: (name[0] ?? '?').toUpperCase() };
 }
 
-/** The extension an app's command means: its full id, the name after the dot, or the name it shows. */
-export function findExtension(extensions: readonly ExtensionInfo[], name: string): ExtensionInfo | undefined {
+/** The extension an app's command means, installed or in the catalog: its full id, the name after the dot, or the name it shows. */
+export function findExtension<T extends { id: string; name: string }>(extensions: readonly T[], name: string): T | undefined {
   const n = name.trim().toLowerCase();
   return extensions.find((e) => e.id === n) ?? extensions.find((e) => shortName(e.id) === n) ?? extensions.find((e) => e.name.toLowerCase() === n);
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { startMock } from './mock-server.mjs';
+import { startCatalog } from './mock-catalog.mjs';
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const built = (name) => path.join(repo, 'extensions', name, 'dist');
@@ -40,12 +41,12 @@ after(async () => {
   fs.rmSync(process.env.DIPTYCH_HOME, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 });
 
-function newRegistry() {
+function newRegistry(changed = () => undefined) {
   return new Extensions({
     version: '0.0.0-test',
     creds: () => creds,
     saveCreds: (c) => (creds = c),
-    changed: () => undefined,
+    changed,
     signinFinished: (...args) => signIns.push(args),
   });
 }
@@ -594,6 +595,132 @@ test('Extensions: removing one stops it and forgets its models', async () => {
   assert.ok(!reg.infos().some((e) => e.id === OPENAI));
   assert.ok(!fs.existsSync(path.join(process.env.DIPTYCH_HOME, 'extensions', OPENAI)));
   await assert.rejects(reg.listModels(OPENAI), /not installed/);
+});
+
+// ---------- The catalog ----------
+
+test('Catalog: entries are checked, and one that cannot be used is left out', () => {
+  const file = (over = {}) => ({ path: 'extension.json', url: 'https://example.com/extension.json', sha256: 'a'.repeat(64), size: 10, ...over });
+  const entry = (over = {}) => ({ id: 'someone.thing', name: 'Thing', publisher: 'Someone', description: '', version: '1.0.0', license: 'MIT', mark: 'T', billing: 'api', auth: 'apiKey', protocol: 1, files: [file(), file({ path: 'lib/main.mjs' })], ...over });
+  const skippedFor = (files, opts) => protocol.checkCatalog({ schema: 1, extensions: [entry({ files: [file(), ...files] })] }, opts).skipped;
+  const { index, skipped } = protocol.checkCatalog({ schema: 1, extensions: [entry({ verified: true, homepage: 'https://example.com/thing' })] });
+  assert.deepEqual(skipped, []);
+  assert.equal(index.extensions[0].verified, true);
+  assert.equal(index.extensions[0].files[1].path, 'lib/main.mjs');
+  // No way out of the extension's folder, and no name a system cannot hold.
+  for (const bad of ['../main.mjs', 'lib/../../x.js', '/main.mjs', 'lib\\main.mjs', 'C:/main.mjs', '.hidden', 'CON.js', 'lib/nul', 'main.', 'a//b.js', '']) {
+    assert.equal(skippedFor([file({ path: bad })]).length, 1, `${bad} is refused`);
+  }
+  assert.equal(skippedFor([file({ path: 'EXTENSION.JSON' })]).length, 1, 'two names that differ only in case');
+  // Files come over https; plain http only from a test server on this computer, and only when allowed.
+  assert.equal(skippedFor([file({ path: 'a.js', url: 'http://example.com/a.js' })]).length, 1);
+  assert.equal(skippedFor([file({ path: 'a.js', url: 'http://127.0.0.1:9/a.js' })]).length, 1);
+  assert.equal(skippedFor([file({ path: 'a.js', url: 'http://127.0.0.1:9/a.js' })], { loopback: true }).length, 0);
+  assert.equal(skippedFor([file({ path: 'a.js', url: 'http://example.com/a.js' })], { loopback: true }).length, 1);
+  assert.equal(skippedFor([file({ path: 'a.js', sha256: 'xyz' })]).length, 1);
+  assert.equal(skippedFor([file({ path: 'a.js', size: -1 })]).length, 1);
+  // One bad entry leaves the rest.
+  const mixed = protocol.checkCatalog({
+    schema: 1,
+    extensions: [entry(), entry({ id: 'someone.thing' }), entry({ id: 'other.one', files: [file({ path: 'main.mjs' })] }), entry({ id: 'Bad Id' }), entry({ id: 'other.two', mark: 'tt' }), 'nonsense'],
+  });
+  assert.deepEqual(mixed.index.extensions.map((e) => e.id), ['someone.thing']);
+  assert.equal(mixed.skipped.length, 5);
+  assert.match(mixed.skipped[0], /^someone\.thing: it is listed twice/);
+  assert.match(mixed.skipped[1], /^other\.one: it has no extension\.json/);
+  assert.throws(() => protocol.checkCatalog({ schema: 2, extensions: [] }), /schema/);
+  assert.throws(() => protocol.checkCatalog([]), /must be an object/);
+  // What apps see: no files or addresses, and whether this Diptych can run it.
+  const seen = protocol.catalogEntry(index.extensions[0]);
+  assert.equal(seen.files, undefined);
+  assert.equal(seen.protocol, undefined);
+  assert.equal(seen.unsupported, undefined);
+  assert.equal(protocol.catalogEntry({ ...index.extensions[0], protocol: 99 }).unsupported, 'newer');
+  assert.equal(protocol.compareVersions('1.10.0', '1.9.9'), 1);
+  assert.equal(protocol.compareVersions('1.0.0', '1.0.0'), 0);
+  assert.equal(protocol.compareVersions('0.9.0', '1.0.0'), -1);
+});
+
+test('Catalog: an extension installs from it, every file checked, and updates when a newer version is listed', async (t) => {
+  const s = await startCatalog();
+  process.env.DIPTYCH_EXTENSIONS_INDEX = `${s.base}/index.json`;
+  let changes = 0;
+  const r = newRegistry(() => changes++);
+  t.after(async () => {
+    await r.stopAll();
+    await s.close();
+    delete process.env.DIPTYCH_EXTENSIONS_INDEX;
+  });
+  // Files may be anywhere, behind redirects.
+  const first = s.entry('test.echo', '1.0.0');
+  first.files[0].url = first.files[0].url.replace(s.base, `${s.base}/hop`);
+  s.index.extensions = [first];
+  const cat = await r.readCatalog();
+  assert.deepEqual(cat.entries.map((e) => [e.id, e.version, e.name, e.verified]), [['test.echo', '1.0.0', 'Test Echo', false]]);
+  assert.ok(!JSON.stringify(cat).includes(s.base), 'apps never see where the files are');
+  assert.ok(Date.parse(cat.fetchedAt) > 0);
+
+  await r.install('test.echo');
+  const info = r.infos().find((e) => e.id === 'test.echo');
+  assert.equal(info.version, '1.0.0');
+  assert.equal(info.local, false);
+  assert.equal(info.update, undefined);
+  assert.ok(changes > 0);
+  const out = await collect(r.stream('test.echo', req({ model: 'echo', thinking: false }), true, new AbortController().signal));
+  assert.match(out.text, /Hello, how are you\?/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(protocol.paths.extensions, 'installed.json'), 'utf8')).find((e) => e.id === 'test.echo').source, 'catalog');
+
+  // A newer version: apps hear of it, and installing again updates it.
+  s.index.extensions = [s.entry('test.echo', '1.0.1')];
+  const before = changes;
+  await r.readCatalog(true);
+  assert.equal(r.infos().find((e) => e.id === 'test.echo').update, '1.0.1');
+  assert.ok(changes > before);
+  await r.install('test.echo');
+  const now = r.infos().find((e) => e.id === 'test.echo');
+  assert.equal(now.version, '1.0.1');
+  assert.equal(now.update, undefined);
+  assert.deepEqual(fs.readdirSync(path.join(protocol.paths.extensions, 'test.echo')), ['1.0.1']);
+  // Installing what is there already downloads nothing.
+  const asked = s.asked.length;
+  await r.install('test.echo');
+  assert.equal(s.asked.length, asked);
+  await r.remove('test.echo');
+});
+
+test('Catalog: a file that does not match, a redirect away from https, or a catalog that cannot be read change nothing', async (t) => {
+  const s = await startCatalog();
+  process.env.DIPTYCH_EXTENSIONS_INDEX = `${s.base}/index.json`;
+  const r = newRegistry();
+  t.after(async () => {
+    await r.stopAll();
+    await s.close();
+    delete process.env.DIPTYCH_EXTENSIONS_INDEX;
+  });
+  const leftovers = () => fs.readdirSync(protocol.paths.extensions).filter((n) => n.startsWith('.'));
+  const tampered = s.entry('test.echo', '1.0.0');
+  tampered.files.find((f) => f.path === 'main.mjs').sha256 = 'b'.repeat(64);
+  const away = s.entry('test.away', '1.0.0');
+  away.files.find((f) => f.path === 'main.mjs').url = `${s.base}/away`;
+  const wrongId = { ...s.entry('test.echo', '1.0.0'), id: 'test.other' };
+  const later = s.entry('test.later', '1.0.0', { protocol: 2 });
+  s.index.extensions = [tampered, away, wrongId, later];
+  await assert.rejects(r.install('test.echo'), /its main\.mjs is not the file the catalog lists\. Nothing was changed/);
+  await assert.rejects(r.install('test.away'), /could not be downloaded/);
+  assert.ok(!s.asked.some((u) => u.includes('example.com')));
+  await assert.rejects(r.install('test.other'), /not the version the catalog lists/);
+  await assert.rejects(r.install('test.later'), /needs a newer version of Diptych/);
+  await assert.rejects(r.install('test.missing'), /not in the catalog/);
+  assert.deepEqual(leftovers(), []);
+  assert.ok(!r.infos().some((e) => e.id.startsWith('test.')));
+  assert.ok(!fs.existsSync(path.join(protocol.paths.extensions, 'test.echo')));
+
+  s.index = 'not json';
+  await assert.rejects(r.readCatalog(true), /could not be read/);
+  process.env.DIPTYCH_EXTENSIONS_INDEX = `${s.base}/nothing-here.json`;
+  await assert.rejects(r.readCatalog(true), /could not be reached/);
+  process.env.DIPTYCH_EXTENSIONS_INDEX = 'http://example.com/index.json';
+  await assert.rejects(r.readCatalog(true), /must be an https address/);
 });
 
 // ---------- Data files ----------

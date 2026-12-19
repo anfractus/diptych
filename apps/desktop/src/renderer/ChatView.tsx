@@ -21,6 +21,8 @@ interface Props {
   onSend: (text: string, attachments?: AttachmentInput[]) => Promise<boolean>;
   onStop: () => void;
   onNotice: (text: string, tone: 'info' | 'ok' | 'error') => void;
+  /** Opens the catalog of extensions. */
+  onBrowseExtensions: () => void;
 }
 
 /** A file waiting in the box to be sent. */
@@ -243,7 +245,7 @@ interface Picked {
   y: number;
 }
 
-export function ChatView({ chat, streamingIndex, settings, extensions, connected, onSend, onStop, onNotice }: Props) {
+export function ChatView({ chat, streamingIndex, settings, extensions, connected, onSend, onStop, onNotice, onBrowseExtensions }: Props) {
   const [draft, setDraft] = useState('');
   const [quote, setQuote] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -263,16 +265,16 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
   const cur = extensions.find((e) => e.id === settings.provider);
   const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
   const configured = cur?.status.configured ?? false;
-  /** Why chatting cannot start yet, and whether the settings can fix it. */
+  /** Why chatting cannot start yet, and whether the settings or the catalog can fix it. */
   const blocked = configured
     ? null
     : cur
       ? { text: `${cur.name} is not set up yet. ${cur.auth.type === 'apiKey' ? 'Add its key in Settings to start.' : cur.auth.type === 'signin' ? 'Sign in from Settings to start.' : (cur.status.detail ?? '')}`, settings: cur.auth.type !== 'none' }
       : look
-        ? { text: `${look.name} is not installed. Add it in Extensions to keep chatting.`, settings: false }
+        ? { text: `${look.name} is not installed. Add it in Extensions to keep chatting.`, browse: true }
         : extensions.length
-          ? { text: 'Pick a model below to start.', settings: false }
-          : { text: 'No AI models yet. Diptych comes without any: add the ones you want as extensions.', settings: false };
+          ? { text: 'Pick a model below to start.' }
+          : { text: 'No AI models yet. Diptych comes without any: add the ones you want as extensions.', browse: true };
 
   useEffect(() => {
     pinned.current = true;
@@ -449,11 +451,16 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
               <p>
                 {blocked ? blocked.text : `Ask ${look?.name ?? 'a model'} anything, or pick another model below.`}
               </p>
-              {!blocked?.settings ? null : (
+              {blocked && 'settings' in blocked && blocked.settings ? (
                 <button type="button" className="primary" onClick={() => api.openSettings('accounts')}>
                   Open Settings
                 </button>
-              )}
+              ) : null}
+              {blocked && 'browse' in blocked && blocked.browse ? (
+                <button type="button" className="primary" onClick={onBrowseExtensions}>
+                  Browse extensions
+                </button>
+              ) : null}
             </div>
           ) : (
             chat.messages.map((m, i) => <Message key={i} chatId={chat.id} m={m} live={i === streamingIndex} settings={settings} />)
@@ -555,7 +562,7 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
                   void addFiles(files);
                 }}
               />
-              <ModelPicker settings={settings} extensions={extensions} onNotice={onNotice} />
+              <ModelPicker settings={settings} extensions={extensions} onNotice={onNotice} onBrowse={onBrowseExtensions} />
               {cur?.thinking ? (
                 <Tool label={settings.thinking ? 'Thinking is on' : 'Thinking is off'} on={settings.thinking} onClick={toggleThinking}>
                   <BulbIcon size={16} />

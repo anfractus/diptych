@@ -157,5 +157,32 @@ export interface ExtensionInfo {
   downloads: boolean;
   /** Added from a folder, not from the catalog: nobody has reviewed it. */
   local: boolean;
+  /** A newer version in the catalog, for one installed from it. */
+  update?: string;
   status: AccountStatus;
+}
+
+/** An extension in the catalog, as apps see it. */
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  publisher: string;
+  /** Its publisher is Anfractus, or one Anfractus has checked. */
+  verified: boolean;
+  description: string;
+  version: string;
+  license: string;
+  mark: string;
+  billing: Billing;
+  auth: ExtensionAuth['type'];
+  /** Where to read more about it. */
+  homepage?: string;
+  /** Written for another version of Diptych, so it cannot be installed here. */
+  unsupported?: 'newer' | 'older';
+}
+
+export interface Catalog {
+  entries: CatalogEntry[];
+  /** When the catalog was read. */
+  fetchedAt: string;
 }

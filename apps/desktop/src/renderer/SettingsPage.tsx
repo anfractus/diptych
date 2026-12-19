@@ -602,6 +602,11 @@ export function SettingsPage() {
                 <h3>No AI models yet</h3>
               </div>
               <p className="account-text">Diptych comes without any. Each AI model comes as an extension: add the ones you want, then set them up here.</p>
+              <div className="account-actions">
+                <button type="button" className="primary" onClick={() => api.showExtensions()}>
+                  Browse extensions
+                </button>
+              </div>
             </section>
           )}
           {state.extensions.map((ext) =>

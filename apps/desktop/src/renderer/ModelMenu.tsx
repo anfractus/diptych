@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { providerLook } from '@diptych/protocol/extension.js';
 import type { ExtensionInfo, ModelInfo, ProviderId, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
-import { BulbIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, SearchIcon, TempChatIcon } from './icons.js';
+import { BulbIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ExtensionsIcon, SearchIcon, TempChatIcon } from './icons.js';
 
 type Notice = (text: string, tone: 'info' | 'ok' | 'error') => void;
 
@@ -14,6 +14,8 @@ interface ProviderModels {
   /** Not set up, or the list could not be read. */
   note?: string;
   setup?: boolean;
+  /** Fixed by adding an extension. */
+  browse?: boolean;
 }
 
 /** A provider's mark: its letter on a small round tile. */
@@ -57,7 +59,7 @@ function step(panel: HTMLElement | null, by: 1 | -1) {
   rows[next].focus();
 }
 
-export function ModelPicker({ settings, extensions, onNotice }: { settings: Settings; extensions: ExtensionInfo[]; onNotice: Notice }) {
+export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { settings: Settings; extensions: ExtensionInfo[]; onNotice: Notice; onBrowse: () => void }) {
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState<Partial<Record<ProviderId, ProviderModels>>>({});
   const [query, setQuery] = useState('');
@@ -151,6 +153,10 @@ export function ModelPicker({ settings, extensions, onNotice }: { settings: Sett
     setOpen(false);
     api.openSettings('accounts');
   };
+  const browse = () => {
+    setOpen(false);
+    onBrowse();
+  };
   const openFly = (id: ProviderId, focus: boolean) => {
     setFly(id);
     if (focus) requestAnimationFrame(() => step(flyPanel.current, 1));
@@ -189,7 +195,13 @@ export function ModelPicker({ settings, extensions, onNotice }: { settings: Sett
     ? extensions.flatMap((e) => lists[e.id]?.models ?? []).filter((m) => `${m.label} ${m.id} ${providerLook(m.provider, extensions).name}`.toLowerCase().includes(q))
     : [];
   // The models of the extension in use, or a note when it is no longer there.
-  const own: ProviderModels | undefined = cur ? lists[cur.id] : look ? { models: [], note: `${look.name} is not installed.` } : extensions.length ? { models: [], note: 'Pick a model below.' } : { models: [], note: 'No AI models yet.' };
+  const own: ProviderModels | undefined = cur
+    ? lists[cur.id]
+    : look
+      ? { models: [], note: `${look.name} is not installed.`, browse: true }
+      : extensions.length
+        ? { models: [], note: 'Pick a model below.' }
+        : { models: [], note: 'No AI models yet.', browse: true };
   const others = extensions.filter((e) => e.id !== settings.provider).map((e) => e.id);
   const isCurrent = (m: ModelInfo) => m.provider === settings.provider && m.id === settings.model;
   const flyList = fly ? lists[fly] : undefined;
@@ -274,6 +286,11 @@ export function ModelPicker({ settings, extensions, onNotice }: { settings: Sett
                         Open Settings
                       </button>
                     ) : null}
+                    {own.browse ? (
+                      <button type="button" className="menu-link" data-row onClick={browse}>
+                        Browse extensions
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
                 <div onMouseEnter={() => setFly(null)}>
@@ -299,6 +316,12 @@ export function ModelPicker({ settings, extensions, onNotice }: { settings: Sett
                     <ChevronRightIcon size={14} className="mm-chev" />
                   </button>
                 ))}
+                {extensions.length ? (
+                  <button type="button" data-row className="menu-item mm-row mm-add" onMouseEnter={() => setFly(null)} onClick={browse}>
+                    <ExtensionsIcon size={15} />
+                    <span className="menu-label">Add more models</span>
+                  </button>
+                ) : null}
               </>
             )}
           </div>

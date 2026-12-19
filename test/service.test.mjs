@@ -9,13 +9,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startMock } from './mock-server.mjs';
+import { startCatalog } from './mock-catalog.mjs';
 import { PROTOCOL, ServiceClient, connectOrStart, isNotRunning, newNonce, serviceEndpoint } from '../packages/protocol/dist/index.js';
 
 const MAIN = fileURLToPath(new URL('../packages/host/dist/main.js', import.meta.url));
 const unix = process.platform !== 'win32';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let mock, home, env;
+let mock, catalog, home, env;
 const children = [];
 const clients = [];
 
@@ -81,6 +82,7 @@ const newId = () => `test-${Date.now().toString(36)}-${n++}`;
 
 before(async () => {
   mock = await startMock({ delayMs: 20 });
+  catalog = await startCatalog();
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'diptych-svc-'));
   env = {
     ...process.env,
@@ -89,6 +91,7 @@ before(async () => {
     DIPTYCH_OPENAI_BASE_URL: `${mock.base}/v1`,
     DIPTYCH_OPENAI_AUTH_BASE: `${mock.base}/auth`,
     DIPTYCH_CLAUDE_BASE_URL: `${mock.base}/claude`,
+    DIPTYCH_EXTENSIONS_INDEX: `${catalog.base}/index.json`,
   };
 });
 
@@ -97,6 +100,7 @@ after(async () => {
   await sleep(200);
   for (const child of children) if (child.exitCode === null) child.kill();
   await mock.close();
+  await catalog.close();
   // The service may still be letting go of its files.
   try {
     fs.rmSync(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
@@ -164,6 +168,29 @@ test('Service: starts with no AI models; extensions are added from folders and r
   await assert.rejects(client.call('chat.send', { chatId: id, text: 'again' }), /is not installed. Add it in Extensions to keep chatting./);
   await client.call('chat.delete', { id });
   await client.call('extensions.addLocal', { path: built('example') });
+});
+
+test('Service: extensions come from the catalog, and a newer version is offered and installed', async () => {
+  const client = await connect();
+  const events = record(client);
+  catalog.index.extensions = [catalog.entry('test.echo', '1.0.0')];
+  const cat = await client.call('extensions.catalog', {});
+  assert.deepEqual(cat.entries.map((e) => [e.id, e.version]), [['test.echo', '1.0.0']]);
+  await assert.rejects(client.call('extensions.catalog', { refresh: 'yes' }), (e) => e.code === -32602);
+  await assert.rejects(client.call('extensions.install', { id: '../x' }), (e) => e.code === -32602);
+  await assert.rejects(client.call('extensions.install', { id: 'test.missing' }), /not in the catalog/);
+  const list = await client.call('extensions.install', { id: 'test.echo' });
+  assert.equal(list.find((e) => e.id === 'test.echo').local, false);
+  await until(() => events.some((e) => e.method === 'extensions.updated' && e.params.extensions.some((x) => x.id === 'test.echo')));
+
+  catalog.index.extensions = [catalog.entry('test.echo', '1.0.1')];
+  await client.call('extensions.catalog', { refresh: true });
+  await until(() => events.some((e) => e.method === 'extensions.updated' && e.params.extensions.find((x) => x.id === 'test.echo')?.update === '1.0.1'));
+  const after = await client.call('extensions.install', { id: 'test.echo' });
+  assert.deepEqual([after.find((e) => e.id === 'test.echo').version, after.find((e) => e.id === 'test.echo').update], ['1.0.1', undefined]);
+  // Apps never learn where the files came from.
+  assert.ok(!JSON.stringify([events, cat, after]).includes(catalog.base));
+  await client.call('extensions.remove', { id: 'test.echo' });
 });
 
 test('Service: keys are stored but never sent back', async () => {

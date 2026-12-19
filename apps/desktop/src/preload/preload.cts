@@ -58,6 +58,8 @@ const api: DiptychApi = {
   copy: (text) => ipcRenderer.send('copy', text),
   openSettings: (page) => (page ? ipcRenderer.send('settings:open', page) : ipcRenderer.send('settings:open')),
   closeSettings: () => ipcRenderer.send('settings:close'),
+  onShowExtensions: (fn) => listen('show-extensions', () => fn()),
+  addExtensionFolder: () => invoke('extensions:add-folder'),
   onSettings: (fn) => listen('settings:shown', fn),
   setWindowTheme: (theme) => ipcRenderer.send('window:theme', theme),
 };

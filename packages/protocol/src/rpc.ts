@@ -7,6 +7,7 @@
  */
 import type {
   AttachmentInput,
+  Catalog,
   Chat,
   ChatSummary,
   ExtensionInfo,
@@ -100,6 +101,10 @@ export interface Methods {
   'keys.set': { params: { extension: string; apiKey: string }; result: ExtensionInfo[] };
   'models.list': { params: { extension: string }; result: ModelInfo[] };
   'extensions.list': { params: Empty; result: ExtensionInfo[] };
+  /** The extensions in the catalog. Read again when `refresh` is set or it is over an hour old. */
+  'extensions.catalog': { params: { refresh?: boolean }; result: Catalog };
+  /** Installs an extension from the catalog, or updates it to the catalog's version. */
+  'extensions.install': { params: { id: string }; result: ExtensionInfo[] };
   /** Adds an extension from a folder on this computer, as it is: nobody has reviewed it. */
   'extensions.addLocal': { params: { path: string }; result: ExtensionInfo[] };
   /** Removes an extension. Its key or sign-in stays saved, for when it is added again. */

@@ -1,12 +1,14 @@
 // The extensions the service runs: what apps see of them, their keys and
 // sign-ins, their models, and the replies they write.
+import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { shortName, type AccountStatus, type ExtensionInfo, type ModelInfo, type Secrets, type Usage } from '@diptych/protocol';
+import { catalogEntry, compareVersions, shortName, type AccountStatus, type Catalog, type CatalogIndex, type ExtensionInfo, type ModelInfo, type Secrets, type Usage } from '@diptych/protocol';
 import { wireMessages } from '../core/parts.js';
 import { ProviderError, type Credentials, type StreamEvent, type StreamRequest } from '../core/types.js';
+import { catalogAddress, downloadEntry, fetchCatalog } from './catalog.js';
 import { cleanLine, cleanStream } from './clean.js';
-import { copyIn, folderOf, readInstalled, readManifest, removeFolders, writeInstalled, type Loaded } from './installed.js';
+import { copyIn, folderOf, moveIn, readInstalled, readManifest, removeFolders, writeInstalled, type Loaded } from './installed.js';
 import { ExtensionProcess } from './process.js';
 
 /** An extension with nothing to do for this long is stopped; it starts again when needed. */
@@ -15,6 +17,11 @@ const IDLE_MS = 10 * 60 * 1000;
 const STOP_GRACE_MS = 5000;
 const MAX_SECRETS = 256 * 1024;
 const MAX_MODELS = 500;
+/** The catalog is read again when it is older than this. */
+const CATALOG_FRESH_MS = 60 * 60 * 1000;
+/** Updates are looked for soon after the service starts, then once a day. */
+const UPDATE_FIRST_MS = 10_000;
+const UPDATE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export interface RegistryDeps {
   version: string;
@@ -71,6 +78,12 @@ export class Extensions {
   private streams = new Map<string, Stream>();
   private idleTimer: NodeJS.Timeout;
   private signin?: { id: string; timer: NodeJS.Timeout };
+  private catalog?: { index: CatalogIndex; at: number };
+  private catalogReading?: Promise<CatalogIndex>;
+  private installing = new Set<string>();
+  /** Newer versions in the catalog, by extension. */
+  private updates = new Map<string, string>();
+  private updateTimers: NodeJS.Timeout[] = [];
   /** Problems found loading the extensions, for apps to show. */
   readonly problems: string[];
 
@@ -80,6 +93,12 @@ export class Extensions {
     this.problems = problems;
     this.idleTimer = setInterval(() => this.stopIdle(), 60_000);
     this.idleTimer.unref();
+    // Only extensions from the catalog are updated from it; with none, the catalog is not asked.
+    const first = setTimeout(() => void this.lookForUpdates(), UPDATE_FIRST_MS);
+    const daily = setInterval(() => void this.lookForUpdates(), UPDATE_EVERY_MS);
+    first.unref();
+    daily.unref();
+    this.updateTimers = [first, daily];
   }
 
   /** The extension being signed in to, if any. */
@@ -107,9 +126,87 @@ export class Extensions {
         thinking: p.thinking,
         downloads: p.downloads === true,
         local: l.source === 'local',
+        ...(this.updates.has(l.id) ? { update: this.updates.get(l.id) } : {}),
         status: this.status(l),
       };
     });
+  }
+
+  /** The catalog, read again if asked to or if it is over an hour old. */
+  async readCatalog(refresh = false): Promise<Catalog> {
+    const index = await this.catalogIndex(refresh);
+    return { entries: index.extensions.map(catalogEntry), fetchedAt: new Date(this.catalog?.at ?? Date.now()).toISOString() };
+  }
+
+  private async catalogIndex(refresh: boolean): Promise<CatalogIndex> {
+    if (!refresh && this.catalog && Date.now() - this.catalog.at < CATALOG_FRESH_MS) return this.catalog.index;
+    // Asked for twice at once, it is read once.
+    this.catalogReading ??= fetchCatalog(this.deps.version)
+      .then(({ index }) => {
+        this.catalog = { index, at: Date.now() };
+        this.noteUpdates(index);
+        return index;
+      })
+      .finally(() => (this.catalogReading = undefined));
+    return this.catalogReading;
+  }
+
+  /** Which extensions from the catalog have a newer version there; apps hear of a change. */
+  private noteUpdates(index: CatalogIndex): void {
+    const next = new Map<string, string>();
+    for (const l of this.loaded) {
+      if (l.source !== 'catalog') continue;
+      const e = index.extensions.find((x) => x.id === l.id);
+      if (e && catalogEntry(e).unsupported === undefined && compareVersions(e.version, l.version) > 0) next.set(l.id, e.version);
+    }
+    const same = next.size === this.updates.size && [...next].every(([id, v]) => this.updates.get(id) === v);
+    this.updates = next;
+    if (!same) this.deps.changed();
+  }
+
+  private async lookForUpdates(): Promise<void> {
+    if (!this.loaded.some((l) => l.source === 'catalog')) return;
+    await this.catalogIndex(true).catch(() => undefined);
+  }
+
+  /** Installs an extension from the catalog, or updates it to the catalog's version. Its key or sign-in stays. */
+  async install(id: string): Promise<void> {
+    if (this.installing.has(id)) throw new ProviderError('That extension is being installed already.', 'installing');
+    let index = await this.catalogIndex(false);
+    // Something new in the catalog may not be in the copy read earlier.
+    if (!index.extensions.some((e) => e.id === id)) index = await this.catalogIndex(true);
+    const entry = index.extensions.find((e) => e.id === id);
+    if (!entry) throw new ProviderError('That extension is not in the catalog.', 'not_in_catalog');
+    const unsupported = catalogEntry(entry).unsupported;
+    if (unsupported === 'newer') throw new ProviderError(`${entry.name} needs a newer version of Diptych. Update Diptych, then install it.`, 'needs_newer');
+    if (unsupported === 'older') throw new ProviderError(`${entry.name} was made for an older version of Diptych and cannot be installed.`, 'needs_older');
+    const had = this.find(id);
+    if (had?.source === 'catalog' && had.version === entry.version) return;
+    this.installing.add(id);
+    let dir: string | undefined;
+    try {
+      this.refuseIfReplying(id, entry.name);
+      dir = await downloadEntry(entry, catalogAddress().loopback, this.deps.version);
+      const manifest = readManifest(dir);
+      if (manifest.id !== entry.id || manifest.version !== entry.version) {
+        throw new ProviderError(`${entry.name} was not installed: its files are not the version the catalog lists.`, 'download_mismatch');
+      }
+      // A reply may have started while it was downloading.
+      this.refuseIfReplying(id, entry.name);
+      await this.procs.get(id)?.stop();
+      moveIn(dir, manifest);
+      dir = undefined;
+      this.updates.delete(id);
+      this.added({ id, version: entry.version, source: 'catalog', installedAt: new Date().toISOString() });
+    } finally {
+      this.installing.delete(id);
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** An extension writing a reply is not replaced or removed under it. */
+  private refuseIfReplying(id: string, name: string): void {
+    if ([...this.streams.values()].some((s) => s.extension === id)) throw new ProviderError(`${name} is writing a reply. Try again when it is done.`, 'busy');
   }
 
   /** Whether the extension can chat: its key is there, its sign-in is good, or it needs nothing. */
@@ -265,6 +362,7 @@ export class Extensions {
   async addLocal(folder: string): Promise<void> {
     if (!path.isAbsolute(folder)) throw new ProviderError('Give the full path of the extension folder.', 'bad_path');
     const manifest = readManifest(folder);
+    this.refuseIfReplying(manifest.id, manifest.name);
     await this.procs.get(manifest.id)?.stop();
     copyIn(folder, manifest);
     this.added({ id: manifest.id, version: manifest.version, source: 'local', installedAt: new Date().toISOString() });
@@ -272,6 +370,7 @@ export class Extensions {
 
   async remove(id: string): Promise<void> {
     const l = this.need(id);
+    this.refuseIfReplying(id, l.manifest.name);
     if (this.signin?.id === id) this.endSignIn();
     await this.procs.get(id)?.stop();
     this.procs.delete(id);
@@ -279,12 +378,14 @@ export class Extensions {
     writeInstalled(this.loaded);
     removeFolders(id);
     this.models.delete(id);
+    this.updates.delete(id);
     this.deps.changed();
   }
 
   /** Stops every extension, for the service to exit. */
   async stopAll(): Promise<void> {
     clearInterval(this.idleTimer);
+    for (const timer of this.updateTimers) clearTimeout(timer);
     clearTimeout(this.signin?.timer);
     await Promise.all([...this.procs.values()].map((p) => p.stop()));
   }

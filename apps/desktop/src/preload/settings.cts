@@ -33,6 +33,7 @@ const api: SettingsApi = {
   signIn: (extension) => invoke('settings:sign-in', extension),
   cancelSignIn: () => invoke('settings:cancel-sign-in'),
   signOut: (extension) => invoke('settings:sign-out', extension),
+  showExtensions: () => ipcRenderer.send('settings:show-extensions'),
   save: (patch) => invoke('settings:save', patch),
   usage: () => invoke('settings:usage'),
   openLink: (url) => ipcRenderer.send('settings:open-link', url),

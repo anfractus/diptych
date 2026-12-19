@@ -427,6 +427,15 @@ export class ChatService {
     },
     'models.list': (p) => this.extensions.listModels(extensionId(obj(p).extension)),
     'extensions.list': () => this.extensions.infos(),
+    'extensions.catalog': (p) => {
+      const refresh = obj(p).refresh;
+      if (refresh !== undefined && typeof refresh !== 'boolean') throw invalid('refresh must be true or false');
+      return this.extensions.readCatalog(refresh === true);
+    },
+    'extensions.install': async (p) => {
+      await this.extensions.install(extensionId(obj(p).id));
+      return this.extensions.infos();
+    },
     'extensions.addLocal': async (p) => {
       await this.extensions.addLocal(str(obj(p).path, 'path', 4096));
       return this.extensions.infos();

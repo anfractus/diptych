@@ -13,6 +13,7 @@ import {
   Notification,
   app,
   clipboard,
+  dialog,
   ipcMain,
   protocol,
   session,
@@ -29,6 +30,7 @@ import { cleanText, describeActivity } from '@diptych/client/terminal/activity.j
 import { terminalName } from '@diptych/client/terminal/names.js';
 import type { ProgramStatus } from '@diptych/client/terminal/core.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
+import type { ExtensionInfo } from '@diptych/protocol/types.js';
 import { TITLEBAR_HEIGHT, type SettingsPageId, type Tone, type WindowTheme } from '../shared/api.js';
 import { Accounts } from './accounts.js';
 import { ChatBridge } from './chat.js';
@@ -325,6 +327,7 @@ function registerRequests(): void {
   listen('open-link', (url) => openExternal(url));
   listen('copy', (value) => clipboard.writeText(check.text(value)));
   listen('settings:open', (page) => openSettings(page === undefined ? undefined : check.settingsPage(page)));
+  handle('extensions:add-folder', () => addExtensionFolder());
   listen('window:theme', (theme) => paintFrame(win, check.windowTheme(theme)));
 
   // The settings page, and nothing else.
@@ -336,6 +339,14 @@ function registerRequests(): void {
   handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
   handle('settings:usage', () => accounts.usage(), fromSettings);
   listen('settings:open-link', (url) => openExternal(url), fromSettings);
+  listen(
+    'settings:show-extensions',
+    () => {
+      closeSettings();
+      send('show-extensions', null);
+    },
+    fromSettings,
+  );
   // Either page may close the settings.
   listen('settings:close', () => closeSettings(), (e) => trusted(e) || fromSettings(e));
 }
@@ -456,6 +467,27 @@ function openSettings(page?: SettingsPageId): void {
   devTools(view.webContents);
   const at = page ? `#${page}` : '';
   void view.webContents.loadURL(DEV_URL ? `${DEV_URL}/${SETTINGS_PAGE}${at}` : `${ORIGIN}/${SETTINGS_PAGE}${at}`);
+}
+
+/**
+ * Adds an extension from a folder the person picks. The path stays in the main
+ * process; the window hears only the extension's name.
+ */
+async function addExtensionFolder(): Promise<string | null> {
+  if (!win || win.isDestroyed()) return null;
+  const picked = await dialog.showOpenDialog(win, { title: 'Add an extension from a folder', buttonLabel: 'Add extension', properties: ['openDirectory'] });
+  const folder = picked.canceled ? undefined : picked.filePaths[0];
+  if (!folder) return null;
+  const before = await chat.request('extensions.list', {});
+  let after: ExtensionInfo[];
+  try {
+    after = await chat.request('extensions.addLocal', { path: folder });
+  } catch (err) {
+    // The service names the folder; the window is told of "that folder".
+    throw new Error((err as Error).message.split(folder).join('that folder'));
+  }
+  const added = after.find((e) => !before.some((b) => b.id === e.id && b.version === e.version)) ?? after.find((e) => e.local);
+  return added?.name ?? 'The extension';
 }
 
 function closeSettings(): void {

@@ -11,6 +11,8 @@ import {
   formatCost,
   providerLook,
   shortName,
+  type Catalog,
+  type CatalogEntry,
   type Chat,
   type ChatSummary,
   type Events,
@@ -49,6 +51,31 @@ type SideItem = {
 };
 
 /** The command that sets an extension up, or what it needs. */
+interface ExtPanel {
+  catalog?: Catalog;
+  loading: boolean;
+  error?: string;
+  index: number;
+  /** Being installed or updated. */
+  busy?: string;
+  /** Asked to remove, waiting for x again. */
+  removing?: string;
+}
+
+/** A row of the extensions panel: one installed, or one in the catalog. */
+interface ExtRow {
+  id: string;
+  name: string;
+  publisher: string;
+  verified: boolean;
+  description: string;
+  installed?: ExtensionInfo;
+  entry?: CatalogEntry;
+}
+
+/** Whether what follows /extensions add is a folder rather than a name in the catalog. */
+const looksLikeFolder = (s: string) => /[\\/]/.test(s) || s.startsWith('.') || s.startsWith('~') || /^[A-Za-z]:/.test(s);
+
 function setupCommand(ext: ExtensionInfo): string {
   if (ext.auth.type === 'apiKey') return `/key ${shortName(ext.id)}`;
   if (ext.auth.type === 'signin') return `/login ${shortName(ext.id)}`;
@@ -219,6 +246,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [scroll, setScroll] = useState(0);
   const [showReasoning, setShowReasoning] = useState(false);
   const [keyPrompt, setKeyPrompt] = useState<{ ext: ExtensionInfo; value: string } | null>(null);
+  // The extensions panel: the catalog as last read, the selected row, and what is being done.
+  const [extPanel, setExtPanel] = useState<ExtPanel>({ loading: false, index: 0 });
   const [picker, setPicker] = useState<{ loading: boolean; items: PickerItem[]; index: number }>({ loading: false, items: [], index: 0 });
   const [loginUrl, setLoginUrl] = useState<string>();
   const [loginExt, setLoginExt] = useState<ExtensionInfo>();
@@ -400,7 +429,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     setMode('picker');
     setPicker({ loading: true, items: [], index: 0 });
     const items: PickerItem[] = [];
-    if (!extRef.current.length) items.push({ kind: 'header', label: 'No AI models yet', hint: 'add one with /extensions add <folder>' });
+    if (!extRef.current.length) items.push({ kind: 'header', label: 'No AI models yet', hint: 'add one with /extensions' });
     for (const ext of extRef.current) {
       if (!ext.status.configured) {
         items.push({ kind: 'header', label: ext.name, hint: `not set up · ${setupCommand(ext)}` });
@@ -569,6 +598,103 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     [flash, link, moveOff, setExtensions],
   );
 
+  // ---------- The catalog ----------
+  const loadCatalog = useCallback(
+    async (refresh: boolean) => {
+      setExtPanel((p) => ({ ...p, loading: true, error: undefined }));
+      try {
+        const catalog = await link.call('extensions.catalog', refresh ? { refresh: true } : {});
+        setExtPanel((p) => ({ ...p, loading: false, catalog }));
+        return catalog;
+      } catch (err) {
+        setExtPanel((p) => ({ ...p, loading: false, error: (err as Error).message }));
+        return undefined;
+      }
+    },
+    [link],
+  );
+
+  /** Asks for the key of an extension that takes one. */
+  const askKey = useCallback((ext: ExtensionInfo) => {
+    setKeyPrompt({ ext, value: '' });
+    setMode('prompt');
+  }, []);
+
+  const installExtension = useCallback(
+    async (entry: CatalogEntry) => {
+      if (entry.unsupported) {
+        flash(entry.unsupported === 'newer' ? `${entry.name} needs a newer version of Diptych. Update Diptych, then install it.` : `${entry.name} was made for an older version of Diptych.`, 'error', 10000);
+        return;
+      }
+      const had = extRef.current.find((e) => e.id === entry.id);
+      setExtPanel((p) => ({ ...p, busy: entry.id, removing: undefined }));
+      flash(`${had ? 'Updating' : 'Installing'} ${entry.name}…`);
+      try {
+        const list = await link.call('extensions.install', { id: entry.id });
+        setExtensions(list);
+        const ext = list.find((e) => e.id === entry.id);
+        if (!ext) return;
+        if (had) flash(`${ext.name} is up to date, at ${ext.version}.`, 'ok');
+        else if (ext.status.configured) await switchTo(ext, `Installed ${ext.name}.`);
+        else if (ext.auth.type === 'apiKey') {
+          flash(`Installed ${ext.name}. Paste your API key to start.`, 'ok', 8000);
+          askKey(ext);
+        } else flash(`Installed ${ext.name}. ${ext.auth.type === 'signin' ? `Type ${setupCommand(ext)} to sign in.` : (ext.status.detail ?? '')}`.trim(), 'ok', 10000);
+      } catch (err) {
+        flash((err as Error).message, 'error', 10000);
+      } finally {
+        setExtPanel((p) => ({ ...p, busy: undefined }));
+      }
+    },
+    [askKey, flash, link, setExtensions, switchTo],
+  );
+
+  /** /extensions add: a folder, or a name in the catalog. */
+  const addFromCommand = useCallback(
+    async (what: string) => {
+      if (looksLikeFolder(what)) return addExtension(what);
+      const catalog = extPanel.catalog ?? (await loadCatalog(false));
+      if (!catalog) return flash(`${extPanel.error ?? 'The extension catalog could not be read.'} To add one from a folder, give its path.`, 'error', 10000);
+      const entry = findExtension(catalog.entries, what);
+      if (!entry) return flash(`No extension named "${what}" in the catalog. Type /extensions to see them.`, 'error');
+      return installExtension(entry);
+    },
+    [addExtension, extPanel.catalog, extPanel.error, flash, installExtension, loadCatalog],
+  );
+
+  const openExtensions = useCallback(() => {
+    terms.hide();
+    files.close();
+    setExtPanel((p) => ({ ...p, index: 0, removing: undefined }));
+    setMode('extensions');
+    void loadCatalog(false);
+  }, [files.close, loadCatalog, terms.hide]);
+
+  const extRows = useMemo((): ExtRow[] => {
+    const entries = extPanel.catalog?.entries ?? [];
+    const rows: ExtRow[] = extensions.map((e) => {
+      const entry = entries.find((c) => c.id === e.id);
+      // One added from a folder has not been reviewed, whatever the catalog says of its id.
+      return { id: e.id, name: e.name, publisher: e.publisher, verified: !e.local && (entry?.verified ?? false), description: e.description, installed: e, entry };
+    });
+    for (const c of entries) if (!extensions.some((e) => e.id === c.id)) rows.push({ id: c.id, name: c.name, publisher: c.publisher, verified: c.verified, description: c.description, entry: c });
+    return rows;
+  }, [extPanel.catalog, extensions]);
+
+  /** Enter on a row: install it, update it, or set it up. */
+  const activateExtension = (row: ExtRow | undefined) => {
+    if (!row || extPanel.busy) return;
+    const ext = row.installed;
+    if (!ext) return void (row.entry && installExtension(row.entry));
+    if (ext.update && row.entry) return void installExtension(row.entry);
+    if (!ext.status.configured) {
+      if (ext.auth.type === 'apiKey') return askKey(ext);
+      if (ext.auth.type === 'signin') return void doLogin(ext);
+      return flash(ext.status.detail ?? `${ext.name} is not ready.`, 'error');
+    }
+    flash(`${ext.name} is ready. Press ctrl+p to pick one of its models.`, 'ok');
+  };
+
   // ---------- Commands ----------
   // A reply being written keeps going in the background.
   const startNewChat = useCallback(() => {
@@ -632,8 +758,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           const ext = findExtension(extRef.current, cmd.name);
           if (!ext) return flash(`No extension named "${cmd.name}". Type /extensions to see yours.`, 'error');
           if (ext.auth.type !== 'apiKey') return flash(`${ext.name} does not use an API key.${ext.auth.type === 'signin' ? ` Sign in with /login ${shortName(ext.id)}.` : ''}`, 'error');
-          setKeyPrompt({ ext, value: '' });
-          return setMode('prompt');
+          return askKey(ext);
         }
         case 'login': {
           const ext = signInExtension(cmd.name, 'login');
@@ -644,11 +769,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return void (ext && doLogout(ext));
         }
         case 'extensions':
-          if (cmd.action === 'add') return void addExtension(cmd.path);
+          if (cmd.action === 'add') return void addFromCommand(cmd.path);
           if (cmd.action === 'remove') return void removeExtension(cmd.name);
-          terms.hide();
-          files.close();
-          return setMode('extensions');
+          return openExtensions();
         case 'thinking': {
           const v = cmd.value ?? !settings.thinking;
           updateSettings({ thinking: v });
@@ -892,8 +1015,23 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       } else if (inp === 'n' || inp === 'N' || key.escape) setMode('input');
       return;
     }
-    if (mode === 'help' || mode === 'extensions') {
+    if (mode === 'help') {
       if (key.escape || key.return || inp === 'q') setMode('input');
+      return;
+    }
+    if (mode === 'extensions') {
+      const row = extRows[Math.min(extPanel.index, extRows.length - 1)];
+      if (key.escape && extPanel.removing) return setExtPanel((p) => ({ ...p, removing: undefined }));
+      if (key.escape || inp === 'q') return setMode('input');
+      if (key.upArrow) return setExtPanel((p) => ({ ...p, index: Math.max(0, Math.min(p.index, extRows.length - 1) - 1), removing: undefined }));
+      if (key.downArrow) return setExtPanel((p) => ({ ...p, index: Math.min(extRows.length - 1, p.index + 1), removing: undefined }));
+      if (key.return) return activateExtension(row);
+      if (inp === 'r') return void loadCatalog(true);
+      if ((inp === 'x' || key.delete) && row?.installed && !extPanel.busy) {
+        if (extPanel.removing !== row.id) return setExtPanel((p) => ({ ...p, removing: row.id }));
+        setExtPanel((p) => ({ ...p, removing: undefined }));
+        return void removeExtension(row.id);
+      }
       return;
     }
     if (mode === 'picker') {
@@ -1024,7 +1162,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     out.push(chalk.bold('  AI models'));
     if (!extensions.length) {
       out.push(chalk.gray('   None yet. Diptych comes without any: add the ones you want as extensions.'));
-      out.push(`   ${chalk.yellow('/extensions add <folder>'.padEnd(28))}${chalk.gray('add one from a folder')}`);
+      out.push(`   ${chalk.yellow('/extensions'.padEnd(28))}${chalk.gray('choose them from the catalog')}`);
+      out.push(`   ${chalk.yellow('/extensions add claude'.padEnd(28))}${chalk.gray('or add one by its name')}`);
     }
     for (const ext of extensions) {
       const ok = ext.status.configured;
@@ -1066,15 +1205,49 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   };
 
   const extensionLines = (): string[] => {
-    const out = [chalk.bold.cyan('Extensions'), ''];
-    if (!extensions.length) out.push(chalk.gray('  No extensions yet. Each AI model comes as an extension you add.'));
-    for (const ext of extensions) {
-      const state = ext.status.configured ? chalk.green('ready') : chalk.yellow(`not set up · ${setupCommand(ext)}`);
-      out.push(`  ${ext.status.configured ? chalk.green('✓') : chalk.gray('○')} ${ext.name.padEnd(20)} ${state}`);
-      out.push(chalk.gray(`      ${ext.id} ${ext.version}${ext.local ? ' · from a folder' : ''}`));
-    }
-    out.push('', chalk.gray('/extensions add <folder> adds one · /extensions remove <name> removes one'), chalk.gray('Press Esc to close'));
-    return out.flatMap((l) => wrapLines(l, innerW)).slice(0, chatInnerH);
+    const head = [chalk.bold.cyan('Extensions') + chalk.gray('  · each AI model is an extension that can read only its own folder')];
+    const body: string[] = [];
+    const index = Math.min(extPanel.index, extRows.length - 1);
+    let selectedLine = 0;
+    const stateOf = (row: ExtRow): string => {
+      const ext = row.installed;
+      if (extPanel.busy === row.id) return chalk.yellow(ext ? 'updating…' : 'installing…');
+      if (extPanel.removing === row.id) return chalk.red(`press x again to remove it · its ${ext?.auth.type === 'signin' ? 'sign-in' : 'key'} stays saved`);
+      if (!ext) {
+        if (row.entry?.unsupported === 'newer') return chalk.red('needs a newer Diptych');
+        if (row.entry?.unsupported === 'older') return chalk.red('made for an older Diptych');
+        return chalk.gray('enter installs');
+      }
+      const from = ext.local ? chalk.gray(' · from a folder, not reviewed') : '';
+      if (ext.update) return chalk.yellow(`${ext.update} is out · enter updates`) + from;
+      if (ext.status.configured) return chalk.green('ready') + from;
+      const how = ext.auth.type === 'apiKey' ? 'enter adds your key' : ext.auth.type === 'signin' ? 'enter signs in' : (ext.status.detail ?? 'not ready');
+      return chalk.yellow(`not set up · ${how}`) + from;
+    };
+    const section = (label: string, rows: ExtRow[]) => {
+      if (!rows.length) return;
+      if (body.length) body.push('');
+      body.push(chalk.bold(label));
+      for (const row of rows) {
+        const i = extRows.indexOf(row);
+        const mark = row.installed ? (row.installed.status.configured ? chalk.green('✓') : chalk.gray('○')) : ' ';
+        const by = `${row.publisher}${row.verified ? ` ${chalk.cyan('verified')}` : ''} · ${row.installed?.version ?? row.entry?.version ?? ''}`;
+        const line = `${mark} ${chalk.bold(row.name)}  ${chalk.gray(by)}  ${stateOf(row)}`;
+        if (i === index) selectedLine = body.length;
+        body.push(i === index ? `${chalk.cyan('›')} ${line}` : `  ${line}`);
+        body.push(chalk.gray(`      ${cut(row.description || row.id, Math.max(10, innerW - 6))}`));
+      }
+    };
+    section('Installed', extRows.filter((r) => r.installed));
+    section('In the catalog', extRows.filter((r) => !r.installed));
+    if (!extRows.length && !extPanel.loading && !extPanel.error) body.push(chalk.gray('  No AI models yet, and the catalog lists none.'));
+    if (extPanel.loading && !extPanel.catalog) body.push('', chalk.gray('Loading the catalog…'));
+    if (extPanel.error) body.push('', chalk.red(extPanel.error) + chalk.gray('  · r tries again'));
+    const foot = ['', chalk.gray('↑ ↓ select · enter installs or sets up · x removes · r reloads · esc closes'), chalk.gray('/extensions add <folder> adds one from a folder: those are not reviewed')];
+    // Keep the selected row in view.
+    const room = Math.max(1, chatInnerH - head.length - foot.length);
+    const from = Math.max(0, Math.min(selectedLine - Math.floor(room / 2), body.length - room));
+    return [...head, ...body.slice(from, from + room), ...foot].map((l) => truncate(l, innerW));
   };
 
   const pickerLines = (): string[] => {

@@ -18,6 +18,7 @@ test('Commands are parsed', () => {
   assert.deepEqual(parseCommand('/ext list'), { kind: 'extensions', action: 'list' });
   assert.deepEqual(parseCommand('/extensions add "C:\\My Extensions\\echo"'), { kind: 'extensions', action: 'add', path: 'C:\\My Extensions\\echo' });
   assert.deepEqual(parseCommand('/extensions add ~/ext/Echo'), { kind: 'extensions', action: 'add', path: '~/ext/Echo' });
+  assert.deepEqual(parseCommand('/extensions add claude'), { kind: 'extensions', action: 'add', path: 'claude' });
   assert.deepEqual(parseCommand('/extensions remove Echo'), { kind: 'extensions', action: 'remove', name: 'echo' });
   assert.equal(parseCommand('/extensions remove').kind, 'error');
   assert.equal(parseCommand('/extensions add').kind, 'error');

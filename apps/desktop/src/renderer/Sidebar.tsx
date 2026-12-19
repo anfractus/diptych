@@ -3,15 +3,20 @@ import { useState } from 'react';
 import { WAITING_MARK, activityOf, cleanText, describeActivity } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
-import type { ChatSummary } from '@diptych/protocol/types.js';
+import type { ChatSummary, ExtensionInfo } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, CloseIcon, FolderIcon, MoonIcon, NewChatIcon, PlusIcon } from './icons.js';
+import { ChangesIcon, CloseIcon, FolderIcon, MoonIcon, NewChatIcon, PlusIcon, SearchIcon } from './icons.js';
+import { ProviderMark } from './ModelMenu.js';
 import type { Theme } from './theme.js';
 
 interface Props {
   /** Which list it shows. */
-  activity: 'chat' | 'terminal';
+  activity: 'chat' | 'terminal' | 'extensions';
+  extensions: ExtensionInfo[];
+  /** The extension whose page is open: null for the catalog, undefined when the section is not shown. */
+  shownExt: string | null | undefined;
+  onOpenExt: (id: string | null) => void;
   groups: TermGroup[];
   /** Why there are no terminals, when diptych-core is not installed. */
   coreMissing: CoreAbsent | null;
@@ -112,8 +117,13 @@ export function Sidebar(p: Props) {
   const many = p.groups.some((g) => g.machine);
   const dark = p.theme === 'dark';
   return (
-    <aside className="side" aria-label={p.activity === 'chat' ? 'Chats' : 'Terminals'}>
-      {p.activity === 'chat' ? (
+    <aside className="side" aria-label={p.activity === 'chat' ? 'Chats' : p.activity === 'extensions' ? 'Extensions' : 'Terminals'}>
+      {p.activity === 'extensions' ? (
+        <button type="button" className={`item new-chat${p.shownExt === null ? ' active' : ''}`} onClick={() => p.onOpenExt(null)} title="Browse the catalog">
+          <SearchIcon />
+          <span className="item-text">Browse</span>
+        </button>
+      ) : p.activity === 'chat' ? (
         <button type="button" className="item new-chat" onClick={p.onNewChat} title={`New chat (${mod()}N)`}>
           <NewChatIcon />
           <span className="item-text">New chat</span>
@@ -126,7 +136,25 @@ export function Sidebar(p: Props) {
         </button>
       )}
       <div className="side-scroll">
-        {p.activity === 'terminal' ? (
+        {p.activity === 'extensions' ? (
+          <section className="group">
+            <h2 className="group-head">
+              <span className="group-label">Installed</span>
+            </h2>
+            <ul>
+              {p.extensions.map((e) => (
+                <li key={e.id}>
+                  <button type="button" className={`item ext-item${p.shownExt === e.id ? ' active' : ''}`} onClick={() => p.onOpenExt(e.id)}>
+                    <ProviderMark mark={e.mark} />
+                    <span className="item-text">{e.name}</span>
+                    {e.update ? <span className="item-note">update</span> : !e.status.configured ? <span className="item-note">set up</span> : e.local ? <span className="item-note">folder</span> : null}
+                  </button>
+                </li>
+              ))}
+              {p.extensions.length === 0 ? <li className="side-note">No AI models yet. Pick some from the catalog.</li> : null}
+            </ul>
+          </section>
+        ) : p.activity === 'terminal' ? (
           p.coreMissing ? (
             <CoreSetupNote absent={p.coreMissing} setup={p.coreSetup} onInstall={p.onInstallCore} />
           ) : (

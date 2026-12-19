@@ -51,26 +51,27 @@ Diptych runs in any modern terminal: Windows Terminal, iTerm2, kitty, WezTerm, G
 
 ## Get started
 
-First add the models you want. Each extension is a folder in `extensions/`, built by `npm run build`. From the folder you cloned Diptych into, type:
+First add the models you want. Type `/extensions` to browse the catalog, pick one and press Enter. Or name it right away:
 
 ```
-/extensions add extensions/deepseek/dist
-/extensions add extensions/claude/dist
+/extensions add claude
 ```
 
-Add `extensions/chatgpt/dist` and `extensions/openai/dist` the same way. `/extensions` lists what you added, and `/extensions remove deepseek` takes one away again; your chats stay. Add only extensions you trust: one added from a folder has not been reviewed by anyone.
+Every extension in the catalog is reviewed before it is listed, and its files are checked byte for byte as they download. When a newer version comes out, `/extensions` offers it. `/extensions remove claude` takes one away again; your chats and your key stay.
+
+Writing an extension of your own? Add it from its folder, for example `/extensions add extensions/example/dist` from the folder you cloned Diptych into (`npm run build` builds them all). Add only extensions you trust: one added from a folder has not been reviewed by anyone.
 
 Then set each one up:
 
 ### DeepSeek
 
 1. Create an API key at [platform.deepseek.com](https://platform.deepseek.com/api_keys) and add some balance.
-2. In Diptych, type `/key deepseek`, paste the key and press Enter.
+2. Add DeepSeek in Diptych and paste the key when it asks for it. You can change it any time with `/key deepseek`.
 3. Start chatting. Press `ctrl+p` to switch models.
 
 ### ChatGPT (with your subscription)
 
-1. Type `/login chatgpt`. Your browser opens.
+1. Add ChatGPT, then type `/login chatgpt`. Your browser opens.
 2. Sign in with your ChatGPT account and allow Diptych to use your plan.
 3. Back in the terminal, your ChatGPT models are ready.
 
@@ -78,12 +79,12 @@ Plan usage is available on ChatGPT Plus and Pro, and counts toward your plan's u
 
 ### OpenAI API
 
-Type `/key openai`, paste a key from [platform.openai.com](https://platform.openai.com/api-keys), then pick a model.
+Add OpenAI, paste a key from [platform.openai.com](https://platform.openai.com/api-keys) when Diptych asks for it, then pick a model.
 
 ### Claude
 
 1. Create an API key in the [Claude Console](https://platform.claude.com/keys/api-keys) and add some credit.
-2. Type `/key claude`, paste the key and press Enter.
+2. Add Claude in Diptych and paste the key when it asks for it. You can change it any time with `/key claude`.
 3. Press `ctrl+p` and pick a Claude model.
 
 Every reply shows what it cost, prompt caching included. On models that support it, a request one model declines is answered by another Claude model, and the reply names the model that wrote it.
@@ -141,8 +142,9 @@ The list keeps up as you work: save a file, let an agent edit one, or make a com
 |---|---|
 | `/new` | Start a new chat |
 | `/model` | Pick a model |
-| `/extensions` | List the AI models you added |
-| `/extensions add <folder>`, `/extensions remove <name>` | Add a model's extension from a folder, or remove one |
+| `/extensions` | Browse the catalog and the AI models you added |
+| `/extensions add <name>` | Add a model from the catalog, e.g. `/extensions add claude` |
+| `/extensions add <folder>`, `/extensions remove <name>` | Add an extension from a folder (not reviewed), or remove one |
 | `/key <name>` | Set an extension's API key, e.g. `/key claude` |
 | `/login <name>`, `/logout <name>` | Sign in or out, e.g. `/login chatgpt` for your ChatGPT plan |
 | `/think [on\|off]` | Toggle thinking mode |
@@ -216,7 +218,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [ ] Desktop notifications the moment an agent finishes or needs you
 - [x] Claude (with an API key)
 - [x] AI models as extensions, each in a process of its own that can read only its own folder
-- [ ] A catalog of extensions, added in one click from Diptych
+- [x] A catalog of extensions, added in one click from Diptych
 - [ ] Local models: Ollama, llama.cpp, LM Studio
 - [ ] Gemini
 - [ ] Images and file attachments
@@ -240,7 +242,7 @@ The project is a set of packages:
 | `extensions/*` | The extensions made by Anfractus, and `extensions/example`, a starting point for your own |
 | `packages/client` | How the apps reach the chat service and diptych-core: terminals, files and changes, and finding the math in a reply |
 | `packages/tui` | The `diptych` terminal app |
-| `apps/desktop` | The desktop app, an early preview with chats (math in replies is typeset), terminals, files and changes in one window, and your keys and sign-ins in Settings |
+| `apps/desktop` | The desktop app, an early preview with chats (math in replies is typeset), terminals, files and changes in one window, the extension catalog, and your keys and sign-ins in Settings |
 
 The tests never call the real APIs, and talk to a stand-in for diptych-core. To also test against the real one, point `DIPTYCH_CORE` at it:
 

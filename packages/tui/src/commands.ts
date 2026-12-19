@@ -26,8 +26,9 @@ export type Command =
 export const COMMAND_HELP: [string, string][] = [
   ['/new', 'start a new chat (ctrl+n)'],
   ['/model', 'pick a model (ctrl+p)'],
-  ['/extensions', 'see the AI models you have added'],
-  ['/extensions add <folder>', 'add an extension from a folder'],
+  ['/extensions', 'choose AI models from the catalog, and see yours'],
+  ['/extensions add <name>', 'add one from the catalog, e.g. /extensions add claude'],
+  ['/extensions add <folder>', 'add one from a folder (not reviewed)'],
   ['/extensions remove <name>', 'remove an extension'],
   ['/key <name>', 'set an API key, e.g. /key claude'],
   ['/login <name>', 'sign in, e.g. /login chatgpt'],
@@ -81,7 +82,7 @@ export function parseCommand(raw: string): Command | undefined {
       const rem = tail.slice(arg.length).trim();
       if (arg === 'add' && rem) return { kind: 'extensions', action: 'add', path: rem.replace(/^(["'])(.*)\1$/, '$2') };
       if ((arg === 'remove' || arg === 'rm') && rem && rest.length === 2) return { kind: 'extensions', action: 'remove', name: rem.toLowerCase() };
-      return { kind: 'error', message: 'Usage: /extensions, /extensions add <folder> or /extensions remove <name>' };
+      return { kind: 'error', message: 'Usage: /extensions, /extensions add <name or folder> or /extensions remove <name>' };
     }
     case 'think':
     case 'thinking':
