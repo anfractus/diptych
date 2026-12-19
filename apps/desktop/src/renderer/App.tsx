@@ -19,6 +19,7 @@ import { Sidebar, type CoreSetup } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
 import { BarSlot } from './titlebar.js';
 import { useSidebarHidden, useTheme } from './theme.js';
+import { UsageBar, useUsage } from './UsageBar.js';
 
 /** A section's page; the terminal section's shows the terminal open in it, if one is. */
 type MainView = { kind: 'home' } | { kind: 'chat' } | { kind: 'terminal'; ref: TermRef | null } | { kind: 'extensions'; id: string | null };
@@ -66,6 +67,7 @@ export function App() {
   const [current, setCurrent] = useState<Chat>(draftChat);
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>(undefined);
   const [connected, setConnected] = useState(true);
+  const usage = useUsage(chats, connected && boot.kind === 'ready');
   const [groups, setGroups] = useState<TermGroup[]>([]);
   const [coreMissing, setCoreMissing] = useState<CoreAbsent | null>(null);
   const [coreSetup, setCoreSetup] = useState<CoreSetup>({ busy: false });
@@ -630,6 +632,7 @@ export function App() {
           <NoTerminal coreMissing={coreMissing} onNewTerm={() => void newTerm(undefined)} />
         ) : view.kind === 'home' ? (
           <Home
+            usage={usage}
             settings={settings}
             extensions={extensions}
             chats={chats}
@@ -648,6 +651,7 @@ export function App() {
           <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} extensions={extensions} connected={connected} onSend={send} onStop={stop} onNotice={notify} onBrowseExtensions={showExtensions} />
         )}
       </BarSlot.Provider>
+      <UsageBar usage={usage} extensions={extensions} selected={settings.provider} />
       <div className="notices" aria-live="polite">
         {notices.map((n) => (
           <div key={n.id} className={`notice ${n.tone}`}>

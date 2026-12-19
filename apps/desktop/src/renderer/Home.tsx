@@ -1,6 +1,6 @@
 // The start pages: Home, with what to do next, what was going on and this
 // month's use; and the terminal section's page when no terminal is open.
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { cleanText } from '@diptych/client/terminal/activity.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
@@ -35,34 +35,9 @@ function ago(iso: string, now = Date.now()): string {
   return `${Math.floor(s / 86400)}d`;
 }
 
-/** Usage from the service: read on opening, when the window comes back, every minute and when a chat changes. */
-function useUsage(chats: ChatSummary[]): UsageSummary | null {
-  const [usage, setUsage] = useState<UsageSummary | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    let live = true;
-    api.chat.call('usage.summary', {}).then(
-      (u) => live && setUsage(u),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [chats, tick]);
-  useEffect(() => {
-    const again = () => setTick((t) => t + 1);
-    const timer = setInterval(again, 60_000);
-    window.addEventListener('focus', again);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener('focus', again);
-    };
-  }, []);
-  return usage;
-}
-
 interface Props {
   settings: Settings;
+  usage: UsageSummary | null;
   extensions: ExtensionInfo[];
   chats: ChatSummary[];
   busyChats: Set<string>;
@@ -137,7 +112,6 @@ function ThisMonth({ usage, settings }: { usage: UsageSummary | null; settings: 
 }
 
 export function Home(p: Props) {
-  const usage = useUsage(p.chats);
   const terms: { machine?: string; t: Term }[] = p.groups.flatMap((g) => g.terminals.map((t) => ({ machine: g.machine, t })));
   const look = p.settings.provider ? providerLook(p.settings.provider, p.extensions) : undefined;
   const noCore = Boolean(p.coreMissing);
@@ -216,7 +190,7 @@ export function Home(p: Props) {
               )}
             </Card>
           </div>
-          <ThisMonth usage={usage} settings={p.settings} />
+          <ThisMonth usage={p.usage} settings={p.settings} />
         </div>
       </div>
     </main>

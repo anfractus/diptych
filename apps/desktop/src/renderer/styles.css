@@ -64,6 +64,7 @@
   --gap: 8px;
   /* The window's top row; the main process sizes the system's buttons to it. */
   --titlebar: 46px;
+  --usagebar: 28px;
   --sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
   --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
   color-scheme: light;
@@ -188,13 +189,50 @@ kbd {
 .app {
   display: grid;
   grid-template-columns: var(--activity-width) var(--side-width) minmax(0, 1fr);
-  grid-template-rows: var(--titlebar) minmax(0, 1fr);
+  grid-template-rows: var(--titlebar) minmax(0, 1fr) var(--usagebar);
   height: 100%;
 }
 
 .app.side-hidden {
   grid-template-columns: var(--activity-width) minmax(0, 1fr);
 }
+
+.usage-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 6px;
+  border-top: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.usage-bar button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--r-tiny);
+  padding: 3px 6px;
+  background: transparent;
+  white-space: nowrap;
+}
+
+.usage-bar button:hover { background: var(--hover); }
+.usage-bar button:focus-visible { outline-offset: -2px; }
+.usage-label { flex: none; }
+.usage-label svg { width: 14px; height: 14px; }
+.usage-empty { padding: 0 8px; }
+.usage-provider { display: flex; align-items: center; flex: none; border-left: 1px solid var(--line); padding: 0 3px; }
+.usage-count strong, .usage-count b { color: var(--text); font-weight: 600; }
+.usage-count b { font-variant-numeric: tabular-nums; }
+.usage-mark { display: grid; place-items: center; width: 14px; height: 14px; border-radius: 3px; background: var(--fill-2); color: var(--text-2); font-size: 9px; font-weight: 600; }
+.usage-bar .usage-manage { color: var(--accent); }
 
 .view {
   display: flex;
@@ -2556,7 +2594,7 @@ kbd {
 .notices {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: calc(20px + var(--usagebar));
   display: flex;
   flex-direction: column;
   gap: 8px;

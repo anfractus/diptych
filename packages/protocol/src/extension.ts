@@ -334,9 +334,9 @@ export interface ExtensionNotices {
 export const EXTENSION_FAILED = -32002;
 
 /** The providers built into Diptych before extensions, and the extensions that took their place. */
-export const LEGACY_PROVIDERS: Record<string, { id: string; name: string }> = {
+export const LEGACY_PROVIDERS: Record<string, { id: string; name: string; usageUrl?: string }> = {
   deepseek: { id: 'anfractus.deepseek', name: 'DeepSeek' },
-  chatgpt: { id: 'anfractus.chatgpt', name: 'ChatGPT' },
+  chatgpt: { id: 'anfractus.chatgpt', name: 'ChatGPT', usageUrl: 'https://chatgpt.com/settings/usage' },
   openai: { id: 'anfractus.openai', name: 'OpenAI' },
   claude: { id: 'anfractus.claude', name: 'Claude' },
 };

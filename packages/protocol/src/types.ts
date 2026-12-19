@@ -110,10 +110,21 @@ export interface UsageRow {
 }
 
 /** Usage over every saved chat, by day and model. */
+export interface RecentUsageRow {
+  provider: ProviderId;
+  model: string;
+  fiveHours: number;
+  sevenDays: number;
+  /** Recorded costs, when available. */
+  costUsd?: number;
+}
+
 export interface UsageSummary {
   /** Today, in the service's time zone: YYYY-MM-DD. */
   today: string;
   rows: UsageRow[];
+  /** Rolling windows of input plus output tokens in saved chats. */
+  recent?: RecentUsageRow[];
 }
 
 /** How an extension's account is set up. */

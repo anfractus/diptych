@@ -96,6 +96,16 @@ before(async () => {
     DIPTYCH_OLLAMA_BASE_URL: `${mock.base}/ollama`,
     DIPTYCH_EXTENSIONS_INDEX: `${catalog.base}/index.json`,
   };
+  const now = Date.now();
+  const at = (hours) => new Date(now - hours * 3600000).toISOString();
+  fs.mkdirSync(path.join(home, 'chats'));
+  fs.writeFileSync(chatFile('rolling-usage'), JSON.stringify({
+    id: 'rolling-usage', title: 'Usage fixture', createdAt: at(192), updatedAt: at(1),
+    messages: [1, 6, 167, 169, -1].map((hours) => ({
+      role: 'assistant', content: 'Private fixture text', createdAt: at(hours), provider: CHATGPT,
+      model: 'fixture', usage: { inputTokens: 10, outputTokens: 5 },
+    })),
+  }));
 });
 
 after(async () => {
@@ -125,6 +135,15 @@ test('Service: starts on demand and proves itself with the token', async () => {
   const code = await new Promise((r) => second.once('exit', r));
   assert.equal(code, 0);
   assert.equal((await client.call('service.status', {})).pid, client.info.pid);
+});
+
+test('Service: rolling usage counts tokens in the last five hours and seven days', async () => {
+  const client = await connect();
+  const usage = await client.call('usage.summary', {});
+  assert.deepEqual(usage.recent, [{ provider: CHATGPT, model: 'fixture', fiveHours: 15, sevenDays: 45 }]);
+  assert.ok(!JSON.stringify(usage).includes('Private fixture text'));
+  await client.call('chat.delete', { id: 'rolling-usage' });
+  assert.deepEqual((await client.call('usage.summary', {})).recent, []);
 });
 
 test('Service: answers nothing before hello and auth, and rejects a wrong proof', async () => {

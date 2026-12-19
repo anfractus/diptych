@@ -1,4 +1,4 @@
-import { providerLook, type ChatSnapshot, type ChatSummary, type Events, type UsageRow, type UsageSummary } from '@diptych/protocol';
+import { providerLook, type ChatSnapshot, type ChatSummary, type Events, type RecentUsageRow, type UsageRow, type UsageSummary } from '@diptych/protocol';
 import { deleteChat, listChats, saveChat, titleFrom } from '../core/store.js';
 import { deleteFiles, readFile, requestFiles, saveFiles, type NewFile } from '../core/files.js';
 import type { Chat, ChatMessage, ProviderId, StoredSettings, StreamRequest } from '../core/types.js';
@@ -68,8 +68,10 @@ export class Chats {
   }
 
   /** Tokens, replies and costs by day and model. Counts only: no text leaves here. */
-  usage(): UsageSummary {
+  usage(now = new Date()): UsageSummary {
     const rows = new Map<string, UsageRow>();
+    const recent = new Map<string, RecentUsageRow>();
+    const hour = 60 * 60 * 1000;
     for (const chat of this.chats.values()) {
       for (const m of chat.messages) {
         if (m.role !== 'assistant' || !m.provider || !m.usage) continue;
@@ -84,10 +86,20 @@ export class Chats {
         row.inputTokens += count(m.usage.inputTokens);
         row.outputTokens += count(m.usage.outputTokens);
         row.costUsd += count(m.costUsd);
+        const age = now.getTime() - at.getTime();
+        if (age >= 0 && age <= 7 * 24 * hour) {
+          const recentKey = `${m.provider}\n${model}`;
+          let total = recent.get(recentKey);
+          if (!total) recent.set(recentKey, (total = { provider: m.provider, model, fiveHours: 0, sevenDays: 0 }));
+          const tokens = count(m.usage.inputTokens) + count(m.usage.outputTokens);
+          total.sevenDays += tokens;
+          if (age <= 5 * hour) total.fiveHours += tokens;
+          if (typeof m.costUsd === 'number' && Number.isFinite(m.costUsd) && m.costUsd >= 0) total.costUsd = (total.costUsd ?? 0) + m.costUsd;
+        }
       }
     }
     const list = [...rows.values()].sort((a, b) => a.day.localeCompare(b.day) || a.model.localeCompare(b.model));
-    return { today: localDay(new Date()), rows: list };
+    return { today: localDay(now), rows: list, recent: [...recent.values()] };
   }
 
   snapshot(id: string): ChatSnapshot {
