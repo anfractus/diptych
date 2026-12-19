@@ -156,6 +156,14 @@ Changed files are listed on the left with what happened to them (`M` changed, `A
 
 The list keeps up as you work: save a file, let an agent edit one, or make a commit, and it changes with it. Press `f` to see the selected file in the file view. Diptych only reads your repository: git runs without taking any lock, so it never gets in the way of the git commands you or your agents run.
 
+## Attachments
+
+In the desktop app, use the attachment button, drop files onto the chat or paste a picture. In the terminal app, type `/attach <path>` for each local file, including paths with spaces (for example, `/attach "my notes.md"`). Type your message and press Enter, or press Enter with an empty message to send just the files.
+
+Use `/attachments` to inspect pending files and press `x` to remove the selected one. You can also use `/detach 2` or `/detach all`. Files stay pending until the service accepts the message or you switch chats.
+
+Each message supports up to eight PNG, JPEG, WebP or GIF pictures (5 MB each) and UTF-8 text files (512 KB each), up to 10 MB in total. Choose a model that reads pictures when sending images.
+
 ## Commands
 
 | Command | What it does |
@@ -166,6 +174,9 @@ The list keeps up as you work: save a file, let an agent edit one, or make a com
 | `/extensions add <name>` | Add a model from the catalog, e.g. `/extensions add claude` |
 | `/extensions add <folder>`, `/extensions remove <name>` | Add an extension from a folder (not reviewed), or remove one |
 | `/download [extension] <model>` | Download a model by name, e.g. `/download ollama qwen3.5:4b` |
+| `/attach <path>` | Attach a local picture or text file |
+| `/attachments` | Inspect pending attachments and remove them |
+| `/detach <number\|all>` | Remove a pending attachment or clear the list |
 | `/key <name>` | Set an extension's API key, e.g. `/key claude` |
 | `/login <name>`, `/logout <name>` | Sign in or out, e.g. `/login chatgpt` for your ChatGPT plan |
 | `/think [on\|off]` | Toggle thinking mode |
@@ -243,7 +254,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Local models with Ollama
 - [ ] More local model providers
 - [x] Gemini
-- [ ] Images and file attachments
+- [x] Images and file attachments
 - [ ] Keys stored in your operating system's keychain
 - [ ] Multiple ChatGPT accounts
 

@@ -8,6 +8,7 @@ import open from 'open';
 import {
   APP_DISPLAY_NAME,
   findExtension,
+  formatBytes,
   formatCost,
   providerLook,
   shortName,
@@ -24,6 +25,7 @@ import {
   type StreamPos,
 } from '@diptych/protocol';
 import { COMMAND_HELP, parseCommand, type Command } from './commands.js';
+import { readAttachment, type DraftAttachment } from './attachments.js';
 import { newChatId, type ServiceLink } from '@diptych/client/service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
@@ -38,7 +40,7 @@ import { parentPath, relativePath } from '@diptych/client/files/tree.js';
 import { CHANGE_MARK, CHANGE_WORD, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'confirm' | 'login' | 'terminal' | 'files';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'attachments' | 'confirm' | 'login' | 'terminal' | 'files';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
 type SideItem = {
@@ -235,12 +237,17 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [current, setCurrent] = useState<Chat>(draftChat);
   // The chat on screen and the reply being written in it, for event handlers.
   const currentIdRef = useRef(current.id);
+  const currentHasMessages = useRef(false);
+  currentHasMessages.current = current.messages.length > 0;
   const streamRef = useRef<{ chatId: string; index: number; seq: number } | null>(null);
   const [mode, setMode] = useState<Mode>('input');
   // The selected line in the list, by key, so it stays put when the list changes.
   const [sideKey, setSideKey] = useState('');
   const [closing, setClosing] = useState<Term | null>(null);
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [attachmentIndex, setAttachmentIndex] = useState(0);
+  const sending = useRef(false);
   const [notice, setNotice] = useState<{ text: string; tone: Tone } | null>(null);
   const lastBell = useRef(0);
   const [streamingIndex, setStreamingIndex] = useState<number | undefined>();
@@ -323,6 +330,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
 
   /** Puts a chat on screen, with the position of its reply if one is being written. */
   const showChat = useCallback((chat: Chat, streaming?: StreamPos) => {
+    if (currentIdRef.current !== chat.id) {
+      setAttachments([]);
+      setAttachmentIndex(0);
+    }
     currentIdRef.current = chat.id;
     streamRef.current = streaming ? { chatId: chat.id, index: streaming.index, seq: streaming.seq } : null;
     setStreamingIndex(streaming?.index);
@@ -399,10 +410,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           flash(st.warnings.length ? st.warnings.join(' ') : 'Reconnected to the Diptych service.', st.warnings.length ? 'error' : 'ok');
           const id = currentIdRef.current;
           if (st.chats.some((c) => c.id === id)) resync(id);
+          else if (currentHasMessages.current) showChat(draftChat());
           else {
             streamRef.current = null;
             setStreamingIndex(undefined);
-            setCurrent((c) => (c.messages.length ? draftChat() : c));
           }
         }, () => undefined);
       }),
@@ -416,19 +427,42 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // The service writes the reply and sends it back as events, even if this window closes.
   const sendMessage = useCallback(
     async (text: string) => {
-      if (streaming) {
+      if (streaming || sending.current) {
         flash('Wait for the reply to finish before sending another message, or press Esc to stop it.', 'error');
         return;
       }
+      if (!text && !attachments.length) return;
+      sending.current = true;
       setScroll(0);
+      setInput('');
       try {
-        await link.call('chat.send', { chatId: current.id, text });
+        await link.call('chat.send', {
+          chatId: current.id,
+          text,
+          ...(attachments.length ? { attachments: attachments.map(({ name, type, data }) => ({ name, type, data })) } : {}),
+        });
+        if (currentIdRef.current === current.id) {
+          setAttachments((list) => list.filter((a) => !attachments.includes(a)));
+        }
       } catch (err) {
+        if (currentIdRef.current === current.id) setInput((value) => value || text);
         flash((err as Error).message, 'error', 10000);
+      } finally {
+        sending.current = false;
       }
     },
-    [current.id, flash, link, streaming],
+    [attachments, current.id, flash, link, streaming],
   );
+
+  const removeAttachment = useCallback((index: number | 'all') => {
+    if (index === 'all') {
+      setAttachments([]);
+    } else if (attachments[index]) {
+      setAttachments((list) => list.filter((_, i) => i !== index));
+    } else {
+      flash('There is no attachment with that number.', 'error');
+    }
+  }, [attachments, flash]);
 
   // ---------- Model picker ----------
   const openPicker = useCallback(async () => {
@@ -792,6 +826,20 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return startNewChat();
         case 'model':
           return void openPicker();
+        case 'attach':
+          try {
+            const draft = readAttachment(cmd.path, attachments);
+            setAttachments((list) => [...list, draft]);
+            flash(`Attached ${draft.name}.`, 'ok');
+          } catch (err) {
+            flash((err as Error).message, 'error');
+          }
+          return;
+        case 'attachments':
+          setAttachmentIndex(0);
+          return setMode('attachments');
+        case 'detach':
+          return removeAttachment(cmd.index);
         case 'download':
           return void downloadModel(cmd.name, cmd.model);
         case 'key': {
@@ -857,16 +905,17 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return flash(cmd.message, 'error');
       }
     },
-    [addFromCommand, askKey, current.messages.length, doLogin, doLogout, downloadModel, openExtensions, files.close, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, removeExtension, settings.currency, settings.thinking, startNewChat, terms.groups, terms.hide, updateSettings],
+    [addFromCommand, askKey, attachments, current.messages.length, doLogin, doLogout, downloadModel, openExtensions, files.close, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, removeAttachment, removeExtension, settings.currency, settings.thinking, startNewChat, terms.groups, terms.hide, updateSettings],
   );
 
   const onSubmit = useCallback(
     (raw: string) => {
       const text = raw.trim();
-      setInput('');
-      if (!text) return;
       const cmd = parseCommand(text);
-      if (cmd) return runCommand(cmd);
+      if (cmd) {
+        setInput('');
+        return runCommand(cmd);
+      }
       void sendMessage(text);
     },
     [runCommand, sendMessage],
@@ -896,10 +945,12 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const treeW = filesInnerW >= 60 ? Math.max(24, Math.min(44, Math.floor(filesInnerW * 0.35))) : filesInnerW;
   const previewW = filesInnerW - treeW - 1;
   const innerW = rightW - 4;
-  const inputLines = mode === 'input' ? visibleInputLines(input, innerW - 2, 5) : 1;
-  const inputBoxH = inputLines + 2;
-  const noticeLines = notice ? wrapLines(notice.text, rightW - 1).slice(0, 3).map((l) => ` ${l}`) : [];
+  const attachmentRow = attachments.length ? 1 : 0;
+  const noticeLines = notice ? wrapLines(notice.text, rightW - 1).slice(0, Math.min(3, Math.max(0, mainH - attachmentRow - 8))).map((l) => ` ${l}`) : [];
   const noticeH = noticeLines.length;
+  const inputMaxLines = Math.max(1, Math.min(5, mainH - noticeH - attachmentRow - 7));
+  const inputLines = mode === 'input' ? visibleInputLines(input, innerW - 2, inputMaxLines) : 1;
+  const inputBoxH = inputLines + attachmentRow + 2;
   const chatBoxH = Math.max(5, mainH - inputBoxH - noticeH);
   const chatInnerH = Math.max(2, chatBoxH - 3);
 
@@ -1057,6 +1108,17 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     }
     if (mode === 'help') {
       if (key.escape || key.return || inp === 'q') setMode('input');
+      return;
+    }
+    if (mode === 'attachments') {
+      const index = Math.max(0, Math.min(attachmentIndex, attachments.length - 1));
+      if (key.escape || key.return || inp === 'q') return setMode('input');
+      if (key.upArrow) return setAttachmentIndex(Math.max(0, index - 1));
+      if (key.downArrow) return setAttachmentIndex(Math.min(Math.max(0, attachments.length - 1), index + 1));
+      if ((inp === 'x' || key.delete) && attachments.length) {
+        removeAttachment(index);
+        setAttachmentIndex(Math.max(0, Math.min(index, attachments.length - 2)));
+      }
       return;
     }
     if (mode === 'library') {
@@ -1321,6 +1383,17 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
 
   let panel: React.ReactNode;
   if (mode === 'help') panel = <Text>{helpLines().join('\n')}</Text>;
+  else if (mode === 'attachments') {
+    const selected = Math.max(0, Math.min(attachmentIndex, attachments.length - 1));
+    const room = Math.max(1, chatInnerH - 2);
+    const from = Math.max(0, Math.min(selected - Math.floor(room / 2), attachments.length - room));
+    const list = attachments.slice(from, from + room).map((a, i) => {
+      const index = from + i;
+      const line = cut(`${index + 1}. ${a.name} · ${formatBytes(a.size)}`, innerW);
+      return index === selected ? chalk.inverse(line) : line;
+    });
+    panel = <Text>{[chalk.bold.cyan('Pending attachments'), ...(list.length ? list : ['No attachments. Use /attach <path>.']), chalk.gray('↑↓ select · x remove · esc back')].slice(0, chatInnerH).map((l) => truncate(l, innerW)).join('\n')}</Text>;
+  }
   else if (mode === 'library' && libraryExt) {
     panel = (
       <ModelLibrary
@@ -1667,10 +1740,14 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
               {panel}
             </Box>
           </Box>
-          {notice && (
+          {notice && noticeLines.length > 0 && (
             <Text color={notice.tone === 'error' ? 'red' : notice.tone === 'ok' ? 'green' : 'yellow'}>{noticeLines.join('\n')}</Text>
           )}
-          <Box borderStyle="round" borderColor={mode === 'input' ? 'cyan' : 'gray'} paddingX={1} height={inputBoxH}>
+          <Box flexDirection="column" borderStyle="round" borderColor={mode === 'input' ? 'cyan' : 'gray'} paddingX={1} height={inputBoxH}>
+            {attachments.length ? (
+              <Text color="gray" wrap="truncate-end">{`${attachments.length} attached · /attachments · ${attachments.map((a) => a.name).join(', ')}`}</Text>
+            ) : null}
+            <Box>
             <Text color="cyan">{'› '}</Text>
             <Box flexGrow={1}>
             <TextInput
@@ -1679,9 +1756,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
               onSubmit={onSubmit}
               focus={mode === 'input'}
               width={innerW - 2}
-              maxLines={5}
+              maxLines={inputMaxLines}
               placeholder={
-                configured && look
+                attachments.length
+                  ? 'Write a message, or press Enter to send the files'
+                : configured && look
                   ? `Message ${look.name}… (/ for commands)`
                   : curExt?.auth.type === 'none'
                     ? curExt.status.configured ? 'Pick a model with ctrl+p or open /extensions' : setupCommand(curExt)
@@ -1692,6 +1771,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
                       : 'Add an AI model with /extensions to get started'
               }
             />
+            </Box>
             </Box>
           </Box>
         </Box>

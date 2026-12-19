@@ -1,10 +1,22 @@
 // Tests for the terminal app's own logic (no service needed).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { parseCommand } from '../packages/tui/dist/commands.js';
+import { readAttachment } from '../packages/tui/dist/attachments.js';
 import { findExtension, formatCost, providerLook } from '../packages/protocol/dist/index.js';
 
 test('Commands are parsed', () => {
+  assert.deepEqual(parseCommand('/attach "C:\\My Files\\photo.png"'), { kind: 'attach', path: 'C:\\My Files\\photo.png' });
+  assert.deepEqual(parseCommand('/attach notes file.md'), { kind: 'attach', path: 'notes file.md' });
+  assert.deepEqual(parseCommand('/attachments'), { kind: 'attachments' });
+  assert.deepEqual(parseCommand('/detach 2'), { kind: 'detach', index: 1 });
+  assert.deepEqual(parseCommand('/detach all'), { kind: 'detach', index: 'all' });
+  assert.equal(parseCommand('/attach').kind, 'error');
+  assert.equal(parseCommand('/detach 0').kind, 'error');
+  assert.equal(parseCommand('/detach 9').kind, 'error');
   assert.deepEqual(parseCommand('/download qwen3.5:4b'), { kind: 'download', model: 'qwen3.5:4b' });
   assert.deepEqual(parseCommand('/download Ollama org/Name:4b'), { kind: 'download', name: 'ollama', model: 'org/Name:4b' });
   assert.equal(parseCommand('/download').kind, 'error');
@@ -40,6 +52,29 @@ test('Commands are parsed', () => {
   assert.equal(parseCommand('/terminal vps extra').kind, 'error');
   assert.equal(parseCommand('hello'), undefined);
   assert.equal(parseCommand('/unknown').kind, 'error');
+});
+
+test('TUI attachments read local snapshots, enforce limits and reject binary files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diptych-tui-attachments-'));
+  try {
+    const file = (name, bytes) => {
+      const target = path.join(dir, name);
+      fs.writeFileSync(target, bytes);
+      return target;
+    };
+    const text = readAttachment(file('my notes.md', 'Hello, world!'), []);
+    assert.deepEqual(text, { name: 'my notes.md', type: 'text/plain', size: 13, data: Buffer.from('Hello, world!').toString('base64') });
+    const png = Buffer.from([137,80,78,71,13,10,26,10,0]);
+    assert.deepEqual(readAttachment(file('picture', png), [text]), { name: 'picture', type: 'image/png', size: png.length, data: png.toString('base64') });
+    assert.throws(() => readAttachment(file('binary.dat', Buffer.from([0, 255])), []), /not a supported picture/);
+    assert.throws(() => readAttachment(file('large.txt', Buffer.alloc(512 * 1024 + 1, 65)), []), /larger than/);
+    assert.throws(() => readAttachment(file('huge.png', Buffer.alloc(5 * 1024 * 1024 + 1)), []), /attachment limit/);
+    assert.throws(() => readAttachment(path.join(dir, 'my notes.md'), Array(8).fill(text)), /up to 8/);
+    assert.throws(() => readAttachment(path.join(dir, 'my notes.md'), [{ ...text, size: 10 * 1024 * 1024 }]), /attachment limit/);
+    assert.throws(() => readAttachment(dir, []), /Could not read/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('Costs can also be shown in a local currency', () => {

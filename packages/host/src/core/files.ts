@@ -3,29 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { ATTACH_LIMITS, ATTACHMENT_ID, formatBytes, isImageType, paths, type Attachment, type AttachmentInput } from '@diptych/protocol';
+import { ATTACH_LIMITS, ATTACHMENT_ID, formatBytes, imageTypeOf, isImageType, paths, type Attachment, type AttachmentInput } from '@diptych/protocol';
 import { ProviderError, type RequestFile } from './types.js';
 
 /** The longest base64 text any one file could need. */
 export const MAX_BASE64 = Math.ceil(ATTACH_LIMITS.imageBytes / 3) * 4;
 
 const folder = (chatId: string) => path.join(paths.chats, `${chatId}.files`);
-
-/** Does the file start the way a picture of that type does? */
-function looksLike(type: string, b: Buffer): boolean {
-  const ascii = (from: number, to: number) => b.toString('latin1', from, to);
-  switch (type) {
-    case 'image/png':
-      return b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    case 'image/jpeg':
-      return b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
-    case 'image/gif':
-      return b.length > 6 && (ascii(0, 6) === 'GIF87a' || ascii(0, 6) === 'GIF89a');
-    case 'image/webp':
-      return b.length > 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP';
-  }
-  return false;
-}
 
 /** A file's name without its folders, or characters that hide or turn text around. */
 export function cleanName(name: string): string {
@@ -63,7 +47,7 @@ export function checkFiles(inputs: AttachmentInput[]): NewFile[] {
     const id = randomBytes(8).toString('hex');
     if (isImageType(type)) {
       if (bytes.length > ATTACH_LIMITS.imageBytes) throw refuse(`${name} is larger than ${formatBytes(ATTACH_LIMITS.imageBytes)}.`);
-      if (!looksLike(type, bytes)) throw refuse(`${name} is not the picture it says it is.`);
+      if (imageTypeOf(bytes) !== type) throw refuse(`${name} is not the picture it says it is.`);
       return { meta: { id, name, type, size: bytes.length, kind: 'image' }, bytes };
     }
     if (type.startsWith('image/')) throw refuse(`${name}: only PNG, JPEG, WebP and GIF pictures can be sent.`);

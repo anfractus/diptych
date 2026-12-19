@@ -1,6 +1,9 @@
 export type Command =
   | { kind: 'new' }
   | { kind: 'model' }
+  | { kind: 'attach'; path: string }
+  | { kind: 'attachments' }
+  | { kind: 'detach'; index: number | 'all' }
   | { kind: 'download'; name?: string; model: string }
   /** `name`: an extension, by its id or the name after the dot; the app finds it. */
   | { kind: 'key'; name: string }
@@ -27,6 +30,9 @@ export type Command =
 export const COMMAND_HELP: [string, string][] = [
   ['/new', 'start a new chat (ctrl+n)'],
   ['/model', 'pick a model (ctrl+p)'],
+  ['/attach <path>', 'add a local picture or text file to the next message'],
+  ['/attachments', 'view or remove pending attachments'],
+  ['/detach <number|all>', 'remove pending attachments'],
   ['/extensions', 'choose AI models from the catalog, and see yours'],
   ['/extensions add <name>', 'add one from the catalog, e.g. /extensions add claude'],
   ['/extensions add <folder>', 'add one from a folder (not reviewed)'],
@@ -70,6 +76,15 @@ export function parseCommand(raw: string): Command | undefined {
     case 'model':
     case 'models':
       return { kind: 'model' };
+    case 'attach':
+      if (tail) return { kind: 'attach', path: tail.replace(/^(["'])(.*)\1$/, '$2') };
+      return { kind: 'error', message: 'Usage: /attach <path>' };
+    case 'attachments':
+      return rest.length ? { kind: 'error', message: 'Usage: /attachments' } : { kind: 'attachments' };
+    case 'detach':
+      if (rest.length === 1 && arg === 'all') return { kind: 'detach', index: 'all' };
+      if (rest.length === 1 && /^[1-8]$/.test(arg)) return { kind: 'detach', index: Number(arg) - 1 };
+      return { kind: 'error', message: 'Usage: /detach <number|all>' };
     case 'download':
       if (rest.length === 1) return { kind: 'download', model: rest[0] };
       if (rest.length === 2) return { kind: 'download', name: arg, model: rest[1] };

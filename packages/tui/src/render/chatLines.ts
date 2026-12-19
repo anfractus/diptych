@@ -28,7 +28,7 @@ export function buildChatLines(messages: ChatMessage[], o: LineOptions): string[
 
     if (m.role === 'user') {
       lines.push(chalk.bold.cyan('You'));
-      // Files sent from the desktop app: named, never drawn.
+      // Files sent with a message: named, with their size.
       for (const a of m.attachments ?? []) {
         // eslint-disable-next-line no-control-regex
         const name = String(a.name).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
