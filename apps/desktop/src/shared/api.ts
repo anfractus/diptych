@@ -29,11 +29,17 @@ export const CHAT_METHODS = [
   'extensions.catalog',
   'extensions.install',
   'extensions.remove',
+  // Models an extension downloads come from where it gets them; the service checks every name.
+  'extensions.check',
+  'extensions.library',
+  'extensions.download',
+  'extensions.cancelDownload',
+  'extensions.removeModel',
 ] as const;
 export type ChatMethod = (typeof CHAT_METHODS)[number];
 
 /** Chat service events passed on to the window. */
-export const CHAT_EVENTS = ['chat.updated', 'chat.delta', 'chat.deleted', 'settings.updated', 'extensions.updated', 'warning'] as const;
+export const CHAT_EVENTS = ['chat.updated', 'chat.delta', 'chat.deleted', 'settings.updated', 'extensions.updated', 'extensions.progress', 'warning'] as const;
 export type ChatEventName = (typeof CHAT_EVENTS)[number];
 export type ChatEvent = { [E in ChatEventName]: { event: E; params: Events[E] } }[ChatEventName];
 

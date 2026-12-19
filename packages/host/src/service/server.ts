@@ -274,6 +274,21 @@ export class ChatService {
         this.broadcast('login.finished', { extension, ok, message, account });
         this.checkIdle();
       },
+      progress: (state, chatModel) => {
+        // Choose once for every app, even when the last window closed during the download.
+        if (state.state === 'done' && chatModel) {
+          const current = this.extensions.find(this.settings.provider);
+          if (!this.settings.model || !current || !this.extensions.status(current).configured) {
+            try {
+              this.setSettings({ provider: state.extension, model: chatModel });
+            } catch {
+              this.warn('Downloaded the model, but could not save the selection.');
+            }
+          }
+        }
+        this.broadcast('extensions.progress', state);
+      },
+      busyChanged: () => this.checkIdle(),
     });
     this.chats = new Chats({
       emit: (event, params) => this.broadcast(event, params),
@@ -444,6 +459,28 @@ export class ChatService {
       await this.extensions.remove(extensionId(obj(p).id));
       return this.extensions.infos();
     },
+    'extensions.check': async (p) => {
+      await this.extensions.check(extensionId(obj(p).id));
+      return this.extensions.infos();
+    },
+    'extensions.library': (p) => this.extensions.library(extensionId(obj(p).id)),
+    'extensions.download': (p) => {
+      const o = obj(p);
+      return this.extensions.download(extensionId(o.id), str(o.model, 'model', 200));
+    },
+    'extensions.cancelDownload': (p) => {
+      const o = obj(p);
+      this.extensions.cancelDownload(extensionId(o.id), str(o.model, 'model', 200));
+      return {};
+    },
+    'extensions.removeModel': async (p) => {
+      const o = obj(p);
+      const id = extensionId(o.id);
+      const model = str(o.model, 'model', 200).trim();
+      const library = await this.extensions.removeModel(id, model);
+      if (this.settings.provider === id && this.settings.model === model) this.setSettings({ model: '' });
+      return library;
+    },
     'chat.list': () => this.chats.list(),
     'usage.summary': () => this.chats.usage(),
     'chat.get': (p) => this.chats.snapshot(chatId(obj(p).id)),
@@ -484,6 +521,7 @@ export class ChatService {
       clients: [...this.conns].filter((c) => c.authed).length,
       streaming: this.chats.streamingCount,
       loginActive: Boolean(this.extensions.signingIn),
+      downloading: this.extensions.downloading,
     }),
     'service.stop': () => {
       setImmediate(() => void this.stop('requested by an app'));
@@ -521,7 +559,7 @@ export class ChatService {
   private checkIdle(): void {
     clearTimeout(this.idleTimer);
     if (this.stopping) return;
-    const inUse = [...this.conns].some((c) => c.authed) || this.chats.streamingCount > 0 || Boolean(this.extensions.signingIn);
+    const inUse = [...this.conns].some((c) => c.authed) || this.chats.streamingCount > 0 || Boolean(this.extensions.signingIn) || this.extensions.downloading > 0;
     if (!inUse) this.idleTimer = setTimeout(() => void this.stop('idle'), this.idleMs);
   }
 }

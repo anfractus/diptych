@@ -186,3 +186,47 @@ export interface Catalog {
   /** When the catalog was read. */
   fetchedAt: string;
 }
+
+/** A model an extension can download to this computer. */
+export interface LibraryModel {
+  /** The name it is downloaded by, such as "qwen3.5:4b". */
+  id: string;
+  label: string;
+  /** About how much it downloads, in bytes; what it takes on disk once it is here. */
+  bytes?: number;
+  /** About how much memory a computer needs to run it well, in GB. */
+  memoryGb?: number;
+  license?: string;
+  licenseUrl?: string;
+  /** Where to read about it. */
+  page?: string;
+  thinking?: boolean;
+  images?: boolean;
+  note?: string;
+  /** False for installed models that can only be managed, not used for chat. */
+  chat?: boolean;
+  /** Is it on this computer? */
+  installed: boolean;
+}
+
+/** A model being downloaded, or one that just stopped downloading. */
+export interface DownloadState {
+  extension: string;
+  model: string;
+  /** What it is doing, in a few words. */
+  status: string;
+  /** Bytes so far, and in all, once they are known. */
+  completed?: number;
+  total?: number;
+  state: 'downloading' | 'done' | 'failed' | 'stopped';
+  /** Why it failed. */
+  message?: string;
+}
+
+/** The models an extension can download, and the ones it is downloading. */
+export interface Library {
+  models: LibraryModel[];
+  downloads: DownloadState[];
+  /** Where to find other models to download by name. */
+  moreUrl?: string;
+}

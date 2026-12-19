@@ -10,7 +10,9 @@ import type {
   Catalog,
   Chat,
   ChatSummary,
+  DownloadState,
   ExtensionInfo,
+  Library,
   ModelInfo,
   Settings,
   SettingsPatch,
@@ -68,6 +70,7 @@ export interface ServiceStatus {
   /** Replies being written right now. */
   streaming: number;
   loginActive: boolean;
+  downloading?: number;
 }
 
 export interface HelloParams {
@@ -109,6 +112,15 @@ export interface Methods {
   'extensions.addLocal': { params: { path: string }; result: ExtensionInfo[] };
   /** Removes an extension. Its key or sign-in stays saved, for when it is added again. */
   'extensions.remove': { params: { id: string }; result: ExtensionInfo[] };
+  /** Asks an extension with nothing to set up whether it can chat now, such as whether the program it needs is running. */
+  'extensions.check': { params: { id: string }; result: ExtensionInfo[] };
+  /** The models an extension can download, for one whose `downloads` is set. */
+  'extensions.library': { params: { id: string }; result: Library };
+  /** Starts downloading a model; `extensions.progress` tells how it goes. */
+  'extensions.download': { params: { id: string; model: string }; result: DownloadState };
+  'extensions.cancelDownload': { params: { id: string; model: string }; result: Empty };
+  /** Deletes a downloaded model from this computer. */
+  'extensions.removeModel': { params: { id: string; model: string }; result: Library };
   'chat.list': { params: Empty; result: ChatSummary[] };
   'chat.get': { params: { id: string }; result: ChatSnapshot };
   /** Adds the message and starts the reply. A new id creates the chat. */
@@ -140,6 +152,8 @@ export interface Events {
   /** An extension was added or removed, or an account changed. */
   'extensions.updated': { extensions: ExtensionInfo[] };
   'login.finished': { extension: string; ok: boolean; message?: string; account?: string };
+  /** How a model download is going, a few times a second at most; then once more when it ends. */
+  'extensions.progress': DownloadState;
   warning: { message: string };
 }
 

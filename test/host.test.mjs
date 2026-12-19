@@ -15,6 +15,8 @@ let mock, siwc, deepseekPricing, claudePricing, store, protocol, Extensions;
 let reg;
 let creds = {};
 const signIns = [];
+/** What the registry told of downloads. */
+const progress = [];
 
 before(async () => {
   mock = await startMock({ delayMs: 1 });
@@ -23,6 +25,7 @@ before(async () => {
   process.env.DIPTYCH_OPENAI_BASE_URL = `${mock.base}/v1`;
   process.env.DIPTYCH_OPENAI_AUTH_BASE = `${mock.base}/auth`;
   process.env.DIPTYCH_CLAUDE_BASE_URL = `${mock.base}/claude`;
+  process.env.DIPTYCH_OLLAMA_BASE_URL = `${mock.base}/ollama`;
   // A key in the person's own environment: no extension may see it.
   process.env.ANTHROPIC_API_KEY = 'sk-ant-from-the-environment';
   siwc = await import('../extensions/chatgpt/lib/siwc.js');
@@ -32,7 +35,7 @@ before(async () => {
   protocol = await import('../packages/protocol/dist/index.js');
   ({ Extensions } = await import('../packages/host/dist/extensions/registry.js'));
   reg = newRegistry();
-  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example']) await reg.addLocal(built(name));
+  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example', 'ollama']) await reg.addLocal(built(name));
 });
 after(async () => {
   await reg?.stopAll();
@@ -48,6 +51,7 @@ function newRegistry(changed = () => undefined) {
     saveCreds: (c) => (creds = c),
     changed,
     signinFinished: (...args) => signIns.push(args),
+    progress: (state) => progress.push(state),
   });
 }
 
@@ -56,6 +60,7 @@ const CHATGPT = 'anfractus.chatgpt';
 const OPENAI = 'anfractus.openai';
 const CLAUDE = 'anfractus.claude';
 const ECHO = 'anfractus.example';
+const OLLAMA = 'anfractus.ollama';
 
 /** Sets an extension's secrets as the service keeps them. */
 function secrets(id, value, status) {
@@ -139,7 +144,7 @@ test('Extensions: manifests are checked before anything runs', () => {
 
 test('Extensions: added from folders, listed without secrets, and removed', async () => {
   const infos = reg.infos();
-  assert.deepEqual(infos.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OPENAI].sort());
+  assert.deepEqual(infos.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OLLAMA, OPENAI].sort());
   const claude = infos.find((e) => e.id === CLAUDE);
   assert.equal(claude.mark, 'C');
   assert.equal(claude.local, true);
@@ -148,9 +153,9 @@ test('Extensions: added from folders, listed without secrets, and removed', asyn
   assert.equal(infos.find((e) => e.id === ECHO).status.configured, true);
   // The list is kept, and a new registry reads it back.
   const listed = JSON.parse(fs.readFileSync(path.join(process.env.DIPTYCH_HOME, 'extensions', 'installed.json'), 'utf8'));
-  assert.equal(listed.length, 5);
+  assert.equal(listed.length, 6);
   const again = newRegistry();
-  assert.equal(again.infos().length, 5);
+  assert.equal(again.infos().length, 6);
   assert.deepEqual(again.problems, []);
   await again.stopAll();
   // A folder whose manifest is wrong is refused, and nothing is copied.
@@ -159,7 +164,7 @@ test('Extensions: added from folders, listed without secrets, and removed', asyn
   await assert.rejects(reg.addLocal(bad), /id/);
   await assert.rejects(reg.addLocal('relative/folder'), /full path/);
   fs.rmSync(bad, { recursive: true, force: true });
-  assert.equal(reg.infos().length, 5);
+  assert.equal(reg.infos().length, 6);
 });
 
 test('Extensions: the example answers, thinks, stops, and its words come clean', async () => {
@@ -587,6 +592,189 @@ test('Claude pricing: dated ids, the long-prompt rate of Haiku 5.5, unknown mode
   // Over 100K prompt tokens, counting cache writes and reads, every rate goes up.
   assert.ok(close(claudePricing.claudeCost('claude-haiku-5-5', { input: 60_000, cacheWrite: 20_000, cacheRead: 20_001, output: 1000 }), (60_000 * 0.5 + 20_000 * 0.625 + 20_001 * 0.05 + 1000 * 2.5) / 1e6));
   assert.equal(claudePricing.claudeCost('claude-unknown', t), undefined);
+});
+
+// ---------- Ollama ----------
+
+/** Waits until `ok` is true, for a few seconds at most. */
+async function until(ok, what) {
+  for (let i = 0; i < 200; i++) {
+    if (ok()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+test('Ollama: whether it is running, and the setup hint when it is not', async () => {
+  const ollama = () => reg.find(OLLAMA);
+  assert.equal(reg.infos().find((e) => e.id === OLLAMA).downloads, true);
+  assert.deepEqual(await reg.check(OLLAMA), { configured: true });
+  mock.state.ollama.down = true;
+  try {
+    const st = await reg.check(OLLAMA);
+    assert.deepEqual(st, { configured: false, detail: 'Ollama is not running. Install it from ollama.com and open it.', link: 'https://ollama.com/download' });
+    assert.deepEqual(reg.status(ollama()), st);
+    assert.match(reg.setupHint(ollama()), /not running/);
+    // Its models cannot be listed, and the reason says so.
+    await assert.rejects(reg.listModels(OLLAMA), /not running/);
+  } finally {
+    mock.state.ollama.down = false;
+  }
+  // Opened again: asked before a chat, it is ready.
+  assert.equal((await reg.ready(ollama())).configured, true);
+  mock.state.ollama.version = '0.5.1';
+  try {
+    const st = await reg.check(OLLAMA);
+    assert.equal(st.configured, false);
+    assert.match(st.detail, /0\.5\.1 is too old/);
+  } finally {
+    mock.state.ollama.version = '0.13.2';
+    await reg.check(OLLAMA);
+  }
+});
+
+test('Ollama: the models on this computer, without the ones that cannot chat', async () => {
+  const models = await reg.listModels(OLLAMA);
+  assert.deepEqual(
+    models.map((m) => [m.id, m.label, m.thinking, m.images, m.note]),
+    [
+      ['qwen3.5:4b', 'Qwen 3.5 4B', true, true, '4.7B · Q4_K_M'],
+      ['gpt-oss:20b', 'gpt-oss 20B', true, false, '20.9B · Q4_K_M'],
+      ['my-own:latest', 'my-own:latest', false, false, '1B · Q4_K_M'],
+    ],
+  );
+});
+
+test('Ollama: replies stream with thinking, pictures and token counts, and nothing to pay', async () => {
+  const picture = { name: 'dot.png', type: 'image/png', kind: 'image', data: 'iVBORw0KGgo=' };
+  const r = await collect(
+    chat(OLLAMA, req({ model: 'qwen3.5:4b', messages: [{ role: 'user', content: 'Hi there', createdAt: '', files: [picture] }] })),
+  );
+  assert.equal(r.reasoning, 'Thinking it over.');
+  assert.match(r.text, /Hello from \*\*qwen3\.5:4b\*\*/);
+  assert.match(r.text, /You sent 1 picture/);
+  assert.deepEqual(r.usage, { inputTokens: 42, outputTokens: 17 });
+  assert.equal(r.cost, undefined);
+  const body = mock.state.ollama.lastChat;
+  assert.equal(body.stream, true);
+  assert.equal(body.think, true);
+  assert.deepEqual(body.messages[0], { role: 'system', content: 'Keep it short.' });
+  // Pictures go as base64 alone, not as data: addresses.
+  assert.deepEqual(body.messages[1].images, ['iVBORw0KGgo=']);
+  // Thinking off is sent as off.
+  await collect(chat(OLLAMA, req({ model: 'qwen3.5:4b', thinking: false })));
+  assert.equal(mock.state.ollama.lastChat.think, false);
+  // A model that thinks in levels gets a level; turned off, the lowest.
+  await collect(chat(OLLAMA, req({ model: 'gpt-oss:20b', effort: 'max' })));
+  assert.equal(mock.state.ollama.lastChat.think, 'high');
+  await collect(chat(OLLAMA, req({ model: 'gpt-oss:20b', effort: 'low' })));
+  assert.equal(mock.state.ollama.lastChat.think, 'low');
+  await collect(chat(OLLAMA, req({ model: 'gpt-oss:20b', thinking: false })));
+  assert.equal(mock.state.ollama.lastChat.think, 'low');
+  // A model that cannot think is not asked to.
+  await collect(chat(OLLAMA, req({ model: 'my-own:latest' })));
+  assert.equal('think' in mock.state.ollama.lastChat, false);
+});
+
+test('Ollama: a missing model, a failure and a reply cut off are errors that say so', async () => {
+  let r = await events(chat(OLLAMA, req({ model: 'gone:1b' })));
+  assert.match(r.err.message, /gone:1b is not on this computer/);
+  r = await events(chat(OLLAMA, req({ model: 'my-own:latest', messages: [{ role: 'user', content: 'please fail', createdAt: '' }] })));
+  assert.match(r.err.message, /Ollama: model runner has unexpectedly stopped/);
+  r = await events(chat(OLLAMA, req({ model: 'my-own:latest', messages: [{ role: 'user', content: 'drop it', createdAt: '' }] })));
+  assert.match(r.err.message, /stopped before it was finished/);
+});
+
+test('Ollama: the models to download, which are here, and the ones added another way', async () => {
+  const lib = await reg.library(OLLAMA);
+  assert.equal(lib.moreUrl, 'https://ollama.com/library');
+  assert.deepEqual(lib.downloads, []);
+  const qwen = lib.models.find((m) => m.id === 'qwen3.5:4b');
+  assert.deepEqual(qwen, {
+    id: 'qwen3.5:4b',
+    label: 'Qwen 3.5 4B',
+    bytes: 3_400_000_000,
+    memoryGb: 8,
+    license: 'Apache-2.0',
+    licenseUrl: 'https://www.apache.org/licenses/LICENSE-2.0',
+    page: 'https://ollama.com/library/qwen3.5',
+    thinking: true,
+    images: true,
+    note: 'a good first model',
+    installed: true,
+  });
+  const llama = lib.models.find((m) => m.id === 'llama3.2:1b');
+  assert.equal(llama.installed, false);
+  assert.equal(llama.license, 'Llama 3.2 Community License');
+  // Models on the computer that the list does not offer are there too, to delete.
+  assert.ok(lib.models.some((m) => m.id === 'my-own:latest' && m.installed));
+  assert.ok(lib.models.some((m) => m.id === 'nomic-embed-text:latest' && m.installed && m.chat === false));
+  // Without Ollama the list still shows, with nothing here.
+  mock.state.ollama.down = true;
+  try {
+    const off = await reg.library(OLLAMA);
+    assert.ok(off.models.length >= 14);
+    assert.ok(off.models.every((m) => !m.installed));
+  } finally {
+    mock.state.ollama.down = false;
+  }
+  await assert.rejects(reg.library(ECHO), /does not download models/);
+});
+
+test('Ollama: a download tells how it goes, and its model can be chatted with and deleted', async () => {
+  progress.length = 0;
+  assert.throws(() => reg.download(OLLAMA, 'bad name'), /not a model name/);
+  assert.throws(() => reg.download(OLLAMA, '-rf'), /not a model name/);
+  const started = reg.download(OLLAMA, 'llama3.2:1b');
+  assert.deepEqual(started, { extension: OLLAMA, model: 'llama3.2:1b', status: 'Starting', state: 'downloading' });
+  assert.equal(reg.downloading, 1);
+  // Asked again, it is the same download.
+  assert.equal(reg.download(OLLAMA, 'llama3.2:1b').state, 'downloading');
+  assert.equal((await reg.library(OLLAMA)).downloads.length, 1);
+  await until(() => progress.some((p) => p.state === 'done'), 'the download to end');
+  assert.equal(reg.downloading, 0);
+  // Throttled: not every line Ollama sent.
+  assert.ok(progress.length < 12, `${progress.length} progress notices`);
+  assert.deepEqual(progress.at(-1), { extension: OLLAMA, model: 'llama3.2:1b', status: 'Done', state: 'done', completed: 5000, total: 5000 });
+  assert.deepEqual(mock.state.ollama.pulls, ['llama3.2:1b']);
+  // The new model is listed and can chat.
+  assert.ok((await reg.listModels(OLLAMA)).some((m) => m.id === 'llama3.2:1b' && m.label === 'Llama 3.2 1B'));
+  assert.equal((await reg.library(OLLAMA)).models.find((m) => m.id === 'llama3.2:1b').installed, true);
+  assert.match((await collect(chat(OLLAMA, req({ model: 'llama3.2:1b' })))).text, /Hello from/);
+  // Deleted, it is gone; deleting it again is fine.
+  const after = await reg.removeModel(OLLAMA, 'llama3.2:1b');
+  assert.equal(after.models.find((m) => m.id === 'llama3.2:1b').installed, false);
+  await reg.removeModel(OLLAMA, 'llama3.2:1b');
+});
+
+test('Ollama: a download that is stopped or cannot be found ends, and holds off removing the extension meanwhile', async () => {
+  progress.length = 0;
+  reg.download(OLLAMA, 'nosuch:1b');
+  await until(() => progress.some((p) => p.model === 'nosuch:1b' && p.state !== 'downloading'), 'the failed download');
+  const failed = progress.findLast((p) => p.model === 'nosuch:1b');
+  assert.equal(failed.state, 'failed');
+  assert.match(failed.message, /There is no model called nosuch:1b/);
+
+  reg.download(OLLAMA, 'slow:1b');
+  await until(() => progress.some((p) => p.model === 'slow:1b' && p.total), 'the slow download to move');
+  await assert.rejects(reg.remove(OLLAMA), /downloading a model/);
+  await assert.rejects(reg.removeModel(OLLAMA, 'slow:1b'), /Stop the download first/);
+  reg.cancelDownload(OLLAMA, 'slow:1b');
+  await until(() => progress.some((p) => p.model === 'slow:1b' && p.state === 'stopped'), 'the download to stop');
+  assert.equal(progress.findLast((p) => p.model === 'slow:1b').message, undefined);
+  await until(() => mock.state.ollama.cancelled.includes('slow:1b'), 'Ollama to see the download stop');
+  assert.equal(reg.downloading, 0);
+  assert.ok(!mock.state.ollama.models.has('slow:1b'));
+});
+
+test('Extensions: downloads share three slots and release them on cancellation', async () => {
+  const names = ['slow:a', 'slow:b', 'slow:c'];
+  for (const name of names) reg.download(OLLAMA, name);
+  assert.throws(() => reg.download(OLLAMA, 'slow:d'), /Up to 3/);
+  assert.equal(reg.download(OLLAMA, names[0]).state, 'downloading');
+  for (const name of names) reg.cancelDownload(OLLAMA, name);
+  await until(() => reg.downloading === 0, 'all download slots to be free');
+  for (const name of names) assert.equal(progress.findLast((p) => p.model === name).state, 'stopped');
 });
 
 test('Extensions: removing one stops it and forgets its models', async () => {

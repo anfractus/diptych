@@ -5,6 +5,10 @@ import { parseCommand } from '../packages/tui/dist/commands.js';
 import { findExtension, formatCost, providerLook } from '../packages/protocol/dist/index.js';
 
 test('Commands are parsed', () => {
+  assert.deepEqual(parseCommand('/download qwen3.5:4b'), { kind: 'download', model: 'qwen3.5:4b' });
+  assert.deepEqual(parseCommand('/download Ollama org/Name:4b'), { kind: 'download', name: 'ollama', model: 'org/Name:4b' });
+  assert.equal(parseCommand('/download').kind, 'error');
+  assert.equal(parseCommand('/download name model extra').kind, 'error');
   assert.deepEqual(parseCommand('/think off'), { kind: 'thinking', value: false });
   assert.deepEqual(parseCommand('/Login ChatGPT'), { kind: 'login', name: 'chatgpt' });
   assert.deepEqual(parseCommand('/login'), { kind: 'login', name: undefined });

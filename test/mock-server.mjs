@@ -1,4 +1,4 @@
-// Fake DeepSeek + OpenAI + OpenAI sign-in + Claude server for tests.
+// Fake DeepSeek + OpenAI + OpenAI sign-in + Claude + Ollama server for tests.
 // Exercises streaming, sign-in and error cases without touching the real services.
 import http from 'node:http';
 import path from 'node:path';
@@ -12,10 +12,28 @@ const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((
 const picturesOf = (c) => (Array.isArray(c) ? c.filter((p) => p.type === 'image_url' || p.type === 'input_image').length : 0);
 const saidPictures = (n) => (n ? `\n\nYou sent ${n} picture${n === 1 ? '' : 's'}.` : '');
 
+/** The models a fresh fake Ollama has. */
+function ollamaState() {
+  return {
+    down: false,
+    version: '0.13.2',
+    models: new Map([
+      ['qwen3.5:4b', { size: 3_400_000_000, digest: 'sha256:q1', family: 'qwen35', params: '4.7B', caps: ['completion', 'vision', 'tools', 'thinking'] }],
+      ['gpt-oss:20b', { size: 13_800_000_000, digest: 'sha256:g1', family: 'gptoss', params: '20.9B', caps: ['completion', 'tools', 'thinking'], levels: ['low', 'medium', 'high'] }],
+      ['my-own:latest', { size: 1_000_000, digest: 'sha256:m1', family: 'llama', params: '1B', caps: ['completion'] }],
+      ['nomic-embed-text:latest', { size: 274_000_000, digest: 'sha256:n1', family: 'nomic-bert', params: '137M', caps: ['embedding'] }],
+    ]),
+    shows: [],
+    pulls: [],
+    cancelled: [],
+    lastChat: null,
+  };
+}
+
 export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
-  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, tokenRequests: [] };
+  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, tokenRequests: [], ollama: ollamaState() };
   let base = '';
 
   const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -264,9 +282,102 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
       return claudeError(404, 'not_found_error', `Not found: ${p}`);
     }
 
+    // ---------- Ollama ----------
+    if (p.startsWith('/ollama/')) return ollama(req, res, p.slice('/ollama'.length));
+
     res.writeHead(404);
     res.end('not found');
   });
+
+  async function ollama(req, res, p) {
+    const o = state.ollama;
+    // Not running: the connection drops.
+    if (o.down) return req.socket.destroy();
+    const json = (status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    const line = (v) => res.write(`${JSON.stringify(v)}\n`);
+    const body = req.method === 'GET' ? {} : JSON.parse((await readBody(req)) || '{}');
+    const full = (n) => (/:[^/]*$/.test(String(n)) ? String(n) : `${n}:latest`);
+    if (p === '/api/version' && req.method === 'GET') return json(200, { version: o.version });
+    if (p === '/api/tags' && req.method === 'GET') {
+      return json(200, {
+        models: [...o.models].map(([name, m]) => ({ name, model: name, size: m.size, digest: m.digest, modified_at: '2026-12-01T00:00:00Z', details: { format: 'gguf', family: m.family, parameter_size: m.params, quantization_level: 'Q4_K_M' } })),
+      });
+    }
+    if (p === '/api/show' && req.method === 'POST') {
+      o.shows.push(body.model);
+      const m = o.models.get(full(body.model));
+      if (!m) return json(404, { error: `model '${body.model}' not found` });
+      return json(200, { capabilities: m.caps, ...(m.levels ? { thinking: { values: m.levels } } : {}), details: { family: m.family } });
+    }
+    if (p === '/api/chat' && req.method === 'POST') {
+      o.lastChat = body;
+      const m = o.models.get(full(body.model));
+      if (!m) return json(404, { error: `model "${body.model}" not found, try pulling it first` });
+      const last = textOf(body.messages.at(-1)?.content);
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      if (body.think && m.caps.includes('thinking')) {
+        for (const part of ['Thinking ', 'it over.']) {
+          line({ model: body.model, message: { role: 'assistant', content: '', thinking: part }, done: false });
+          await wait(delayMs);
+        }
+      }
+      if (last.includes('fail')) {
+        line({ error: 'model runner has unexpectedly stopped' });
+        return res.end();
+      }
+      const pictures = body.messages.at(-1)?.images?.length ?? 0;
+      const answer = `Hello from **${body.model}**.\n\nYou asked: _${last.slice(0, 40)}_${saidPictures(pictures)}`;
+      for (const part of answer.match(/[\s\S]{1,12}/g)) {
+        line({ model: body.model, message: { role: 'assistant', content: part }, done: false });
+        await wait(delayMs);
+      }
+      // A reply cut off before its end.
+      if (last.includes('drop')) return res.end();
+      line({ model: body.model, message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', prompt_eval_count: 42, eval_count: 17 });
+      return res.end();
+    }
+    if (p === '/api/pull' && req.method === 'POST') {
+      const name = full(body.model);
+      o.pulls.push(name);
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      line({ status: 'pulling manifest' });
+      if (name.startsWith('nosuch')) {
+        line({ error: 'pull model manifest: file does not exist' });
+        return res.end();
+      }
+      let closed = false;
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          closed = true;
+          o.cancelled.push(name);
+        }
+      });
+      const slow = name.startsWith('slow');
+      const parts = [['sha256:aaa', 4000], ['sha256:bbb', 1000]];
+      for (const [digest, total] of parts) {
+        for (let done = 0; done <= total; done += total / 4) {
+          if (closed) return;
+          line({ status: `pulling ${digest.slice(7)}`, digest, total, completed: done });
+          await wait(slow ? 400 : delayMs * 5);
+        }
+      }
+      if (closed) return;
+      line({ status: 'verifying sha256 digest' });
+      line({ status: 'writing manifest' });
+      o.models.set(name, { size: 5000, digest: `sha256:${name}`, family: 'llama', params: '1B', caps: ['completion'] });
+      line({ status: 'success' });
+      return res.end();
+    }
+    if (p === '/api/delete' && req.method === 'DELETE') {
+      const name = full(body.model);
+      if (!o.models.delete(name)) return json(404, { error: `model '${body.model}' not found` });
+      return json(200, {});
+    }
+    return json(404, { error: 'not found' });
+  }
 
   await new Promise((r) => server.listen(port, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;

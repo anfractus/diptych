@@ -77,6 +77,7 @@ const CHATGPT = 'anfractus.chatgpt';
 const OPENAI = 'anfractus.openai';
 const CLAUDE = 'anfractus.claude';
 const ECHO = 'anfractus.example';
+const OLLAMA = 'anfractus.ollama';
 let n = 0;
 const newId = () => `test-${Date.now().toString(36)}-${n++}`;
 
@@ -91,6 +92,7 @@ before(async () => {
     DIPTYCH_OPENAI_BASE_URL: `${mock.base}/v1`,
     DIPTYCH_OPENAI_AUTH_BASE: `${mock.base}/auth`,
     DIPTYCH_CLAUDE_BASE_URL: `${mock.base}/claude`,
+    DIPTYCH_OLLAMA_BASE_URL: `${mock.base}/ollama`,
     DIPTYCH_EXTENSIONS_INDEX: `${catalog.base}/index.json`,
   };
 });
@@ -461,6 +463,81 @@ test('Service: Sign in with ChatGPT runs in the service and keeps the tokens the
   assert.deepEqual(await a.call('logout', { extension: CHATGPT }), { revoked: true });
   const after = (await a.call('state.get', {})).extensions.find((e) => e.id === CHATGPT);
   assert.equal(after.status.configured, false);
+});
+
+test('Service: Ollama says whether it runs, and downloads models with progress for every app', async () => {
+  const client = await connect();
+  const events = record(client);
+  await client.call('extensions.addLocal', { path: built('ollama') });
+  mock.state.ollama.down = true;
+  try {
+    const list = await client.call('extensions.check', { id: OLLAMA });
+    assert.deepEqual(list.find((e) => e.id === OLLAMA).status, { configured: false, detail: 'Ollama is not running. Install it from ollama.com and open it.', link: 'https://ollama.com/download' });
+    await until(() => events.some((e) => e.method === 'extensions.updated' && e.params.extensions.find((x) => x.id === OLLAMA)?.status.configured === false));
+    // A chat asks again first, and says what to do.
+    await client.call('settings.set', { patch: { provider: OLLAMA, model: 'qwen3.5:4b' } });
+    await assert.rejects(client.call('chat.send', { chatId: newId(), text: 'Hello?' }), /Ollama is not running/);
+  } finally {
+    mock.state.ollama.down = false;
+  }
+  assert.equal((await client.call('extensions.check', { id: OLLAMA })).find((e) => e.id === OLLAMA).status.configured, true);
+
+  const lib = await client.call('extensions.library', { id: OLLAMA });
+  assert.equal(lib.models.find((m) => m.id === 'qwen3.5:4b').installed, true);
+  await assert.rejects(client.call('extensions.library', { id: ECHO }), /does not download models/);
+  await assert.rejects(client.call('extensions.download', { id: OLLAMA, model: 'two words' }), /not a model name/);
+  await assert.rejects(client.call('extensions.download', { id: OLLAMA, model: 7 }), (e) => e.code === -32602);
+  await client.call('settings.set', { patch: { model: '' } });
+  const started = await client.call('extensions.download', { id: OLLAMA, model: 'llama3.2:3b' });
+  assert.equal(started.state, 'downloading');
+  const done = await until(() => events.find((e) => e.method === 'extensions.progress' && e.params.model === 'llama3.2:3b' && e.params.state === 'done'));
+  assert.equal(done.params.extension, OLLAMA);
+  assert.equal((await client.call('state.get', {})).settings.model, 'llama3.2:3b');
+  assert.ok(events.some((e) => e.method === 'extensions.progress' && e.params.model === 'llama3.2:3b' && e.params.state === 'downloading' && e.params.total));
+  assert.ok((await client.call('models.list', { extension: OLLAMA })).some((m) => m.id === 'llama3.2:3b'));
+  const after = await client.call('extensions.removeModel', { id: OLLAMA, model: 'llama3.2:3b' });
+  assert.equal(after.models.find((m) => m.id === 'llama3.2:3b').installed, false);
+  assert.equal((await client.call('state.get', {})).settings.model, '');
+  await client.call('settings.set', { patch: { provider: ECHO, model: 'echo' } });
+});
+
+test('Service: downloading by name selects the installed id and keeps an existing choice', async () => {
+  const client = await connect();
+  const events = record(client);
+  const pull = async (model) => {
+    await client.call('extensions.download', { id: OLLAMA, model });
+    await until(() => events.some((e) => e.method === 'extensions.progress' && e.params.state === 'done' && e.params.model === model));
+  };
+  await client.call('settings.set', { patch: { provider: OLLAMA, model: '' } });
+  await pull('custom');
+  assert.equal((await client.call('state.get', {})).settings.model, 'custom:latest');
+  await pull('other:4b');
+  assert.equal((await client.call('state.get', {})).settings.model, 'custom:latest');
+  await client.call('extensions.removeModel', { id: OLLAMA, model: 'custom:latest' });
+  assert.equal((await client.call('state.get', {})).settings.model, '');
+  await client.call('settings.set', { patch: { provider: ECHO, model: 'echo' } });
+});
+
+test('Service: a download goes on with no app open, and keeps the service from stopping', async () => {
+  const first = await connect();
+  await first.call('service.stop', {});
+  await first.closed;
+  const child = startServiceProcess({ DIPTYCH_SERVICE_IDLE_MS: '300' });
+  const exited = new Promise((r) => child.once('exit', r));
+  const a = await connectOrStart({ client: 'test', version: '0', root: home, start: () => undefined });
+  await a.call('extensions.download', { id: OLLAMA, model: 'slow:2b' });
+  a.close();
+  await sleep(1000);
+  // Still there, still downloading.
+  const b = await ServiceClient.connect({ client: 'test', version: '0', root: home });
+  const events = record(b);
+  assert.deepEqual((await b.call('extensions.library', { id: OLLAMA })).downloads.map((d) => [d.model, d.state]), [['slow:2b', 'downloading']]);
+  assert.equal((await b.call('service.status', {})).downloading, 1);
+  await b.call('extensions.cancelDownload', { id: OLLAMA, model: 'slow:2b' });
+  await until(() => events.find((e) => e.method === 'extensions.progress' && e.params.state === 'stopped'));
+  b.close();
+  // With nothing left to do, it stops.
+  assert.equal(await exited, 0);
 });
 
 test('Service: stops when asked, reports damaged files, and exits when idle', async () => {

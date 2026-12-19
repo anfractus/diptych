@@ -8,7 +8,7 @@ import { api } from './api.js';
 import { shortCount } from './chats.js';
 import { BulbIcon, ChatIcon, ChevronRightIcon, CloseIcon, DownIcon, DropIcon, FileIcon, GlobeIcon, Logo, MicIcon, PlusIcon, QuoteIcon, StopIcon, UpIcon } from './icons.js';
 import { Markdown } from './Markdown.js';
-import { ModelPicker } from './ModelMenu.js';
+import { CheckAgain, ModelPicker } from './ModelMenu.js';
 import { Bar } from './titlebar.js';
 
 interface Props {
@@ -22,7 +22,7 @@ interface Props {
   onStop: () => void;
   onNotice: (text: string, tone: 'info' | 'ok' | 'error') => void;
   /** Opens the catalog of extensions. */
-  onBrowseExtensions: () => void;
+  onBrowseExtensions: (id?: string) => void;
 }
 
 /** A file waiting in the box to be sent. */
@@ -266,15 +266,19 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
   const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
   const configured = cur?.status.configured ?? false;
   /** Why chatting cannot start yet, and whether the settings or the catalog can fix it. */
-  const blocked = configured
-    ? null
-    : cur
-      ? { text: `${cur.name} is not set up yet. ${cur.auth.type === 'apiKey' ? 'Add its key in Settings to start.' : cur.auth.type === 'signin' ? 'Sign in from Settings to start.' : (cur.status.detail ?? '')}`, settings: cur.auth.type !== 'none' }
-      : look
-        ? { text: `${look.name} is not installed. Add it in Extensions to keep chatting.`, browse: true }
-        : extensions.length
-          ? { text: 'Pick a model below to start.' }
-          : { text: 'No AI models yet. Diptych comes without any: add the ones you want as extensions.', browse: true };
+  const blocked = (() => {
+    if (!cur) {
+      if (look) return { text: `${look.name} is not installed. Add it in Extensions to keep chatting.`, browse: true };
+      if (!extensions.length) return { text: 'No AI models yet. Diptych comes without any: add the ones you want as extensions.', browse: true };
+      return { text: 'Pick a model below to start.' };
+    }
+    if (!configured) {
+      if (cur.auth.type === 'none') return { text: cur.status.detail ?? `${cur.name} is not ready.`, check: cur };
+      return { text: `${cur.name} is not set up yet. ${cur.auth.type === 'apiKey' ? 'Add its key in Settings to start.' : 'Sign in from Settings to start.'}`, settings: true };
+    }
+    if (cur.downloads && !settings.model) return { text: 'Choose a model below or download one to start chatting.', download: cur.id };
+    return null;
+  })();
 
   useEffect(() => {
     pinned.current = true;
@@ -451,13 +455,19 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
               <p>
                 {blocked ? blocked.text : `Ask ${look?.name ?? 'a model'} anything, or pick another model below.`}
               </p>
-              {blocked && 'settings' in blocked && blocked.settings ? (
+              {blocked?.check ? <CheckAgain ext={blocked.check} onNotice={onNotice} /> : null}
+              {blocked?.download ? (
+                <button type="button" className="primary" onClick={() => onBrowseExtensions(blocked.download)}>
+                  Download a model
+                </button>
+              ) : null}
+              {blocked?.settings ? (
                 <button type="button" className="primary" onClick={() => api.openSettings('accounts')}>
                   Open Settings
                 </button>
               ) : null}
-              {blocked && 'browse' in blocked && blocked.browse ? (
-                <button type="button" className="primary" onClick={onBrowseExtensions}>
+              {blocked?.browse ? (
+                <button type="button" className="primary" onClick={() => onBrowseExtensions()}>
                   Browse extensions
                 </button>
               ) : null}

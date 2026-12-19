@@ -2837,7 +2837,8 @@ kbd {
 /* Small controls, in a card's head and foot. */
 .primary.small,
 .secondary.small,
-.ghost.small {
+.ghost.small,
+.danger.small {
   height: 28px;
   padding: 0 10px;
   font-size: 12px;
@@ -4219,4 +4220,156 @@ kbd {
 
 .mm-add {
   color: var(--muted);
+}
+
+/* Models on this computer */
+.lib-card {
+  margin-bottom: 16px;
+  container-type: inline-size;
+}
+
+.lib-card .ext-section {
+  margin: 18px 0 6px;
+}
+
+.lib-empty {
+  margin: 8px 0 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lib-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lib-row,
+.lib-byname {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 0;
+}
+
+.lib-row + .lib-row,
+.lib-byname {
+  border-top: 1px solid var(--line-soft);
+}
+
+.lib-main,
+.ext-note > span:first-of-type {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.lib-actions,
+.lib-name,
+.lib-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+
+.lib-actions {
+  flex: none;
+}
+
+.lib-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.lib-id {
+  padding: 2px 5px;
+  border-radius: var(--r-tiny);
+  background: var(--sunken);
+  font-size: 11px;
+  color: var(--muted);
+  user-select: text;
+}
+
+.lib-facts,
+.lib-progress-text {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.lib-facts .lib-license {
+  font-size: 12px;
+}
+
+.lib-progress {
+  margin-top: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-track {
+  height: 5px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: var(--r-inner);
+  background: var(--fill);
+}
+
+.lib-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+
+.lib-track.waiting span {
+  width: 35%;
+  animation: lib-wait 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes lib-wait {
+  to { transform: translateX(185%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-track.waiting span { animation: none; }
+  .lib-track span { transition: none; }
+}
+
+.lib-byname {
+  padding: 16px 0 0;
+  gap: 8px;
+}
+
+.lib-byname input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  font: 13px var(--sans);
+}
+
+@container (max-width: 480px) {
+  .lib-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .lib-main { width: 100%; }
+}
+
+.extensions .ext-note:has(.lib-actions) {
+  flex-wrap: wrap;
+}
+
+.extensions .ext-note:has(.lib-actions) > span:first-of-type {
+  flex-basis: 200px;
 }

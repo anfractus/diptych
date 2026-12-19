@@ -118,7 +118,7 @@ export class Chats {
     if (!provider) throw new ProviderError('Add an AI model in Extensions to start chatting.', 'no_provider');
     const ext = exts.find(provider);
     if (!ext) throw new ProviderError(`${providerLook(provider, []).name} is not installed. Add it in Extensions to keep chatting.`, 'not_installed');
-    if (!exts.status(ext).configured) throw new ProviderError(exts.setupHint(ext), 'not_configured');
+    if (!(await exts.ready(ext)).configured) throw new ProviderError(exts.setupHint(ext), 'not_configured');
     if (!settings.model) throw new ProviderError('Choose a model in the model menu first.', 'no_model');
     const model = await exts.modelInfo(provider, settings.model);
     busy();

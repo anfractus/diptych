@@ -9,7 +9,7 @@
  *
  * This file imports nothing, so extensions can use it as it is.
  */
-import type { AccountStatus, Billing, CatalogEntry, Effort, ExtensionAuth, ExtensionInfo, Role, Usage } from './types.js';
+import type { AccountStatus, Billing, CatalogEntry, Effort, ExtensionAuth, ExtensionInfo, LibraryModel, Role, Usage } from './types.js';
 
 /** Bumped when a change would break extensions written for an older service. */
 export const EXTENSION_PROTOCOL = 1;
@@ -275,6 +275,9 @@ export interface ExtensionModel {
   note?: string;
 }
 
+/** A model an extension can download, for one whose manifest sets `provider.downloads`. */
+export type ExtensionLibraryModel = LibraryModel;
+
 export interface StreamParams {
   /** Names this reply in the notices about it. */
   id: string;
@@ -298,12 +301,20 @@ export interface ExtensionMethods {
   'signin.start': { params: { secrets: Secrets }; result: { url: string } };
   'signin.cancel': { params: Record<string, never>; result: Record<string, never> };
   signout: { params: { secrets: Secrets }; result: { secrets: Secrets; status: AccountStatus; revoked: boolean } };
+  /** The models it can download, and whether each is here. For an extension whose manifest sets `provider.downloads`. */
+  'models.library': { params: { secrets: Secrets }; result: { models: ExtensionLibraryModel[]; moreUrl?: string } };
+  /** Downloads a model, telling how it goes with `models.progress`; answers once it is here. */
+  'models.download': { params: { id: string; model: string; secrets: Secrets }; result: { chatModel?: string | null } };
+  /** Deletes a downloaded model. */
+  'models.remove': { params: { model: string; secrets: Secrets }; result: Record<string, never> };
 }
 
 /** Notices from the service to an extension. */
 export interface ServiceNotices {
   /** Stop writing this reply. */
   'chat.cancel': { id: string };
+  /** Stop this download. */
+  'models.cancel': { id: string };
 }
 
 /** Notices from an extension to the service. */
@@ -315,6 +326,8 @@ export interface ExtensionNotices {
   /** Keep these instead of the secrets kept so far, such as a refreshed sign-in. */
   'secrets.update': { secrets: Secrets; status: AccountStatus };
   'signin.finished': { ok: boolean; message?: string };
+  /** How a download is going: what it is doing, and bytes so far and in all once they are known. */
+  'models.progress': { id: string; status: string; completed?: number; total?: number };
 }
 
 /** The error code of a failure the person can read as it is. */

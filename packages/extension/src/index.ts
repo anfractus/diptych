@@ -12,13 +12,17 @@
  * it cannot write files or start programs, and keeps nothing between requests.
  * Its key or sign-in comes with each request as `secrets`; to change them (a
  * refreshed sign-in, say), call `save`.
+ *
+ * An extension whose models run on this computer can offer models to download:
+ * set `provider.downloads` in its manifest and give `library`, `download` and
+ * `removeModel`.
  */
 import { EXTENSION_FAILED, EXTENSION_PROTOCOL } from '@diptych/protocol/extension.js';
-import type { ExtensionMethods, ExtensionModel, ExtensionNotices, Secrets, StreamParams, WireFile, WireMessage } from '@diptych/protocol/extension.js';
+import type { ExtensionLibraryModel, ExtensionMethods, ExtensionModel, ExtensionNotices, Secrets, StreamParams, WireFile, WireMessage } from '@diptych/protocol/extension.js';
 import type { AccountStatus, Usage } from '@diptych/protocol/types.js';
 
 export type { AccountStatus, Usage } from '@diptych/protocol/types.js';
-export type { ExtensionModel, Secrets, WireFile, WireMessage } from '@diptych/protocol/extension.js';
+export type { ExtensionLibraryModel, ExtensionModel, Secrets, WireFile, WireMessage } from '@diptych/protocol/extension.js';
 
 /** A failure to show the person as it is. Never put a key or token in the message. */
 export class ExtensionError extends Error {
@@ -53,6 +57,17 @@ export interface SignIn {
   open(url: string): void;
 }
 
+/** A model to download. */
+export interface Download {
+  secrets: Secrets;
+  /** The name it is downloaded by, as the person gave it or as `library` listed it. */
+  model: string;
+  /** Aborted when the person stops the download. */
+  signal: AbortSignal;
+  /** Tells how it goes: what it is doing, in a few words, and bytes so far and in all once they are known. */
+  progress(status: string, completed?: number, total?: number): void;
+}
+
 export interface Extension {
   models(ctx: { secrets: Secrets; save: Save }): Promise<ExtensionModel[]>;
   chat(chat: Chat): Promise<void>;
@@ -61,6 +76,12 @@ export interface Extension {
   /** Signs in; resolves with what to keep once it is done. */
   signIn?(s: SignIn): Promise<{ secrets: Secrets; status: AccountStatus }>;
   signOut?(ctx: { secrets: Secrets }): Promise<{ secrets: Secrets; status: AccountStatus; revoked: boolean }>;
+  /** The models it can download, and whether each is here; `moreUrl` is where to find others by name. */
+  library?(ctx: { secrets: Secrets }): Promise<{ models: ExtensionLibraryModel[]; moreUrl?: string }>;
+  /** Downloads a model; resolves once it is here. */
+  download?(d: Download): Promise<void | { chatModel?: string | null }>;
+  /** Deletes a downloaded model. */
+  removeModel?(ctx: { secrets: Secrets; model: string }): Promise<void>;
 }
 
 const MAX_LINE = 16 * 1024 * 1024;
@@ -73,6 +94,7 @@ export function serve(ext: Extension): void {
   const notify = <N extends keyof ExtensionNotices>(method: N, params: ExtensionNotices[N]) => write({ jsonrpc: '2.0', method, params });
   const save: Save = (secrets, status) => notify('secrets.update', { secrets, status });
   const streams = new Map<string, AbortController>();
+  const downloads = new Map<string, AbortController>();
   let signingIn: AbortController | undefined;
 
   const handlers: { [M in Method]: (params: any) => Promise<ExtensionMethods[M]['result']> } = {
@@ -149,6 +171,35 @@ export function serve(ext: Extension): void {
       if (!ext.signOut) throw new ExtensionError('This extension has no sign-in.');
       return ext.signOut({ secrets: p.secrets ?? {} });
     },
+    'models.library': async (p) => {
+      if (!ext.library) throw new ExtensionError('This extension does not download models.');
+      return ext.library({ secrets: p.secrets ?? {} });
+    },
+    'models.download': async (p) => {
+      if (!ext.download) throw new ExtensionError('This extension does not download models.');
+      const ctrl = new AbortController();
+      downloads.set(p.id, ctrl);
+      try {
+        const result = await ext.download({
+          secrets: p.secrets ?? {},
+          model: String(p.model),
+          signal: ctrl.signal,
+          progress: (status, completed, total) => notify('models.progress', { id: p.id, status, completed, total }),
+        });
+        if (ctrl.signal.aborted) throw new ExtensionError('Stopped.', 'aborted');
+        return result ?? {};
+      } catch (err) {
+        if (ctrl.signal.aborted) throw new ExtensionError('Stopped.', 'aborted');
+        throw err;
+      } finally {
+        downloads.delete(p.id);
+      }
+    },
+    'models.remove': async (p) => {
+      if (!ext.removeModel) throw new ExtensionError('This extension does not download models.');
+      await ext.removeModel({ secrets: p.secrets ?? {}, model: String(p.model) });
+      return {};
+    },
   };
 
   const receive = async (line: string) => {
@@ -160,6 +211,10 @@ export function serve(ext: Extension): void {
     }
     if (msg?.method === 'chat.cancel' && msg.id === undefined) {
       streams.get(String(msg.params?.id))?.abort();
+      return;
+    }
+    if (msg?.method === 'models.cancel' && msg.id === undefined) {
+      downloads.get(String(msg.params?.id))?.abort();
       return;
     }
     if (msg?.id === undefined || typeof msg.method !== 'string') return;

@@ -147,7 +147,7 @@ export function Sidebar(p: Props) {
                   <button type="button" className={`item ext-item${p.shownExt === e.id ? ' active' : ''}`} onClick={() => p.onOpenExt(e.id)}>
                     <ProviderMark mark={e.mark} />
                     <span className="item-text">{e.name}</span>
-                    {e.update ? <span className="item-note">update</span> : !e.status.configured ? <span className="item-note">set up</span> : e.local ? <span className="item-note">folder</span> : null}
+                    {e.update ? <span className="item-note">update</span> : !e.status.configured ? <span className="item-note">{e.auth.type === 'none' ? 'not ready' : 'set up'}</span> : e.local ? <span className="item-note">folder</span> : null}
                   </button>
                 </li>
               ))}

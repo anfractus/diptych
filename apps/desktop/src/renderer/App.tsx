@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
-import type { AttachmentInput, CatalogEntry, Chat, ChatSummary, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
+import type { AttachmentInput, CatalogEntry, Chat, ChatSummary, DownloadState, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ActivityBar, type Activity } from './ActivityBar.js';
@@ -76,6 +76,11 @@ export function App() {
   const lastTerm = useRef<TermRef | null>(null);
   const lastExt = useRef<string | null>(null);
   const [catalog, loadCatalog] = useCatalog();
+  const [downloads, setDownloads] = useState<DownloadState[]>([]);
+  const [libraryTick, setLibraryTick] = useState(0);
+  const onDownloads = useCallback((id: string, list: DownloadState[]) => {
+    setDownloads((all) => [...all.filter((d) => d.extension !== id), ...list]);
+  }, []);
   const [extBusy, setExtBusy] = useState<ExtBusy | null>(null);
   const [files, setFiles] = useState<FilesShown | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
@@ -189,7 +194,16 @@ export function App() {
           }
         } else if (e.event === 'settings.updated') setSettings(e.params.settings);
         else if (e.event === 'extensions.updated') setExtensions(e.params.extensions);
-        else if (e.event === 'warning') notify(e.params.message, 'error');
+        else if (e.event === 'extensions.progress') {
+          const d = e.params;
+          setDownloads((all) => {
+            const rest = all.filter((old) => old.extension !== d.extension || old.model !== d.model);
+            return d.state === 'downloading' ? [...rest, d] : rest;
+          });
+          if (d.state !== 'downloading') setLibraryTick((t) => t + 1);
+          if (d.state === 'done') notify(`Downloaded ${d.model}.`, 'ok');
+          if (d.state === 'failed') notify(d.message || `Could not download ${d.model}.`, 'error');
+        } else if (e.event === 'warning') notify(e.params.message, 'error');
       }),
       api.chat.onStatus((status) => {
         if (status === 'lost') {
@@ -198,6 +212,8 @@ export function App() {
           return;
         }
         setConnected(true);
+        setDownloads([]);
+        setLibraryTick((t) => t + 1);
         api.chat.call('state.get', {}).then((st) => {
           setSettings(st.settings);
           setExtensions(st.extensions);
@@ -305,6 +321,25 @@ export function App() {
   const showExtensions = useCallback((id: string | null = null) => setView({ kind: 'extensions', id }), []);
   useEffect(() => api.onShowExtensions(() => showExtensions(null)), [showExtensions]);
 
+  // Local programs can be started or stopped while the window is away.
+  const checked = useRef(new Map<string, number>());
+  const checkExtension = useCallback((id: string) => {
+    checked.current.set(id, Date.now());
+    return api.chat.call('extensions.check', { id });
+  }, []);
+  useEffect(() => {
+    const check = () => {
+      for (const ext of extensions) {
+        if (ext.auth.type !== 'none' || Date.now() - (checked.current.get(ext.id) ?? 0) < 15000) continue;
+        void checkExtension(ext.id).catch(() => undefined);
+      }
+    };
+    for (const id of checked.current.keys()) if (!extensions.some((e) => e.id === id)) checked.current.delete(id);
+    check();
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [extensions, checkExtension]);
+
   /** Chats go to an extension's first model. */
   const chooseFirstModel = useCallback(async (ext: ExtensionInfo): Promise<boolean> => {
     const models = await api.chat.call('models.list', { extension: ext.id });
@@ -313,16 +348,28 @@ export function App() {
     return true;
   }, []);
 
+  const chatWithModel = async (ext: ExtensionInfo, model: string) => {
+    try {
+      await api.chat.call('settings.set', { patch: { provider: ext.id, model } });
+      newChat();
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    }
+  };
+
   const chatWith = useCallback(
     async (ext: ExtensionInfo) => {
       try {
-        if (settings?.provider !== ext.id && !(await chooseFirstModel(ext))) return notify(`${ext.name} has no models to chat with yet.`, 'error');
+        if ((settings?.provider !== ext.id || !settings.model) && !(await chooseFirstModel(ext))) {
+          if (ext.downloads) showExtensions(ext.id);
+          return notify(ext.downloads ? 'Download a model to start chatting.' : `${ext.name} has no models to chat with yet.`, 'info');
+        }
         newChat();
       } catch (err) {
         notify((err as Error).message, 'error');
       }
     },
-    [newChat, notify, settings?.provider, chooseFirstModel],
+    [newChat, notify, settings?.provider, settings?.model, chooseFirstModel, showExtensions],
   );
 
   const installExtension = useCallback(
@@ -330,14 +377,20 @@ export function App() {
       const had = extensions.some((e) => e.id === entry.id);
       setExtBusy({ id: entry.id, what: 'install' });
       try {
-        const list = await api.chat.call('extensions.install', { id: entry.id });
+        let list = await api.chat.call('extensions.install', { id: entry.id });
+        if (list.find((e) => e.id === entry.id)?.auth.type === 'none') list = await checkExtension(entry.id);
         setExtensions(list);
         const ext = list.find((e) => e.id === entry.id);
         if (!ext) return;
+        if (ext.downloads && (!ext.status.configured || !(await api.chat.call('models.list', { extension: ext.id })).length)) {
+          showExtensions(ext.id);
+          if (!settings?.model && !settings?.provider) await api.chat.call('settings.set', { patch: { provider: ext.id, model: '' } });
+          return notify(ext.status.detail ?? 'Download a model to start chatting.', 'info');
+        }
         if (had) notify(`${ext.name} is up to date, at ${ext.version}.`, 'ok');
         else if (ext.status.configured) {
           // With nothing else ready, chats start on it right away.
-          if (!list.find((e) => e.id === settings?.provider)?.status.configured) await chooseFirstModel(ext).catch(() => false);
+          if (!settings?.model || !list.find((e) => e.id === settings.provider)?.status.configured) await chooseFirstModel(ext).catch(() => false);
           notify(`Installed ${ext.name}. You can start chatting.`, 'ok');
         } else if (ext.auth.type === 'apiKey') notify(`Installed ${ext.name}. Add your API key to start: Set up opens Settings.`, 'ok');
         else if (ext.auth.type === 'signin') notify(`Installed ${ext.name}. Sign in to start: Set up opens Settings.`, 'ok');
@@ -348,7 +401,7 @@ export function App() {
         setExtBusy(null);
       }
     },
-    [extensions, notify, settings?.provider, chooseFirstModel],
+    [extensions, notify, settings, chooseFirstModel, showExtensions, checkExtension],
   );
 
   const removeExtension = useCallback(
@@ -567,6 +620,11 @@ export function App() {
             onRemove={(ext) => void removeExtension(ext)}
             onAddFolder={() => void addExtensionFolder()}
             onChat={(ext) => void chatWith(ext)}
+            downloads={downloads}
+            libraryTick={libraryTick}
+            onNotice={notify}
+            onDownloads={onDownloads}
+            onChatModel={chatWithModel}
           />
         ) : view.kind === 'terminal' ? (
           <NoTerminal coreMissing={coreMissing} onNewTerm={() => void newTerm(undefined)} />
@@ -587,7 +645,7 @@ export function App() {
             onBrowseExtensions={() => showExtensions(null)}
           />
         ) : (
-          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} extensions={extensions} connected={connected} onSend={send} onStop={stop} onNotice={notify} onBrowseExtensions={() => showExtensions(null)} />
+          <ChatView chat={current} streamingIndex={streamingIndex} settings={settings} extensions={extensions} connected={connected} onSend={send} onStop={stop} onNotice={notify} onBrowseExtensions={showExtensions} />
         )}
       </BarSlot.Provider>
       <div className="notices" aria-live="polite">

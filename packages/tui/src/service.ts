@@ -39,5 +39,6 @@ export async function serviceCommand(args: string[]): Promise<number> {
   const apps = s.clients - 1 === 1 ? '1 app' : `${s.clients - 1} apps`;
   console.log(`The Diptych service is running (process ${s.pid}, version ${s.version}).`);
   console.log(`Running since ${s.startedAt}; ${apps} connected, ${replies} being written.`);
+  if (s.downloading) console.log(`${s.downloading} model${s.downloading === 1 ? '' : 's'} downloading.`);
   return 0;
 }

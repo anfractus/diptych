@@ -16,6 +16,7 @@ interface ProviderModels {
   setup?: boolean;
   /** Fixed by adding an extension. */
   browse?: boolean;
+  page?: string;
 }
 
 /** A provider's mark: its letter on a small round tile. */
@@ -32,6 +33,36 @@ export function setupNote(ext: ExtensionInfo): string {
   if (ext.auth.type === 'apiKey') return 'Not set up yet. Add a key in Settings.';
   if (ext.auth.type === 'signin') return 'Not set up yet. Sign in from Settings.';
   return ext.status.detail ?? 'Not ready yet.';
+}
+
+/** A program running on this computer may have started since the last check. */
+export function CheckAgain({ ext, onNotice }: { ext: ExtensionInfo; onNotice: Notice }) {
+  const [checking, setChecking] = useState(false);
+  const link = ext.status.link;
+  const check = async () => {
+    setChecking(true);
+    try {
+      const list = await api.chat.call('extensions.check', { id: ext.id });
+      const status = list.find((e) => e.id === ext.id)?.status;
+      if (status && !status.configured) onNotice(status.detail || `${ext.name} is not ready.`, 'info');
+    } catch (err) {
+      onNotice((err as Error).message, 'error');
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <span className="lib-actions">
+      <button type="button" className="secondary small" onClick={check} disabled={checking}>
+        {checking ? 'Checking…' : 'Check again'}
+      </button>
+      {link && URL.canParse(link) ? (
+        <button type="button" className="secondary small" onClick={() => api.openLink(link)}>
+          Open {new URL(link).hostname}
+        </button>
+      ) : null}
+    </span>
+  );
 }
 
 /** The first part of a model's note, as a small tag: "newest · low cost" → "newest". */
@@ -59,7 +90,7 @@ function step(panel: HTMLElement | null, by: 1 | -1) {
   rows[next].focus();
 }
 
-export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { settings: Settings; extensions: ExtensionInfo[]; onNotice: Notice; onBrowse: () => void }) {
+export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { settings: Settings; extensions: ExtensionInfo[]; onNotice: Notice; onBrowse: (id?: string) => void }) {
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState<Partial<Record<ProviderId, ProviderModels>>>({});
   const [query, setQuery] = useState('');
@@ -98,9 +129,14 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extensions, settings.provider, settings.model]);
 
+  const checked = useRef(new Set<string>());
+
   // Every provider's models, read each time the menu opens.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      checked.current.clear();
+      return;
+    }
     let live = true;
     setLists({});
     setQuery('');
@@ -108,14 +144,19 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
     for (const ext of extensions) {
       const id = ext.id;
       if (!ext.status.configured) {
-        setLists((l) => ({ ...l, [id]: { models: [], setup: ext.auth.type !== 'none', note: setupNote(ext) } }));
+        const local = ext.auth.type === 'none';
+        if (local && !checked.current.has(id)) {
+          checked.current.add(id);
+          void api.chat.call('extensions.check', { id }).catch(() => undefined);
+        }
+        setLists((l) => ({ ...l, [id]: { models: [], setup: !local, page: local ? id : undefined, note: setupNote(ext) } }));
         continue;
       }
       api.chat.call('models.list', { extension: id }).then(
         (models) => {
           if (!live) return;
           remember(models);
-          setLists((l) => ({ ...l, [id]: { models, note: models.length ? undefined : 'No models found.' } }));
+          setLists((l) => ({ ...l, [id]: { models, page: !models.length && ext.downloads ? id : undefined, note: models.length ? undefined : 'No models found.' } }));
         },
         (err: Error) => live && setLists((l) => ({ ...l, [id]: { models: [], note: err.message } })),
       );
@@ -157,6 +198,11 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
     setOpen(false);
     onBrowse();
   };
+  const pageLink = (id: string) => (
+    <button type="button" className="menu-link" data-row onClick={() => { setOpen(false); onBrowse(id); }}>
+      {configured(id) ? 'Download a model' : 'Open in Extensions'}
+    </button>
+  );
   const openFly = (id: ProviderId, focus: boolean) => {
     setFly(id);
     if (focus) requestAnimationFrame(() => step(flyPanel.current, 1));
@@ -281,6 +327,7 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
                 {own?.note ? (
                   <div className="menu-note">
                     {own.note}
+                    {own.page ? pageLink(own.page) : null}
                     {own.setup ? (
                       <button type="button" className="menu-link" onClick={openSetup}>
                         Open Settings
@@ -331,6 +378,7 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
               {flyList?.note ? (
                 <div className="menu-note">
                   {flyList.note}
+                  {flyList.page ? pageLink(flyList.page) : null}
                   {flyList.setup ? (
                     <button type="button" className="menu-link" data-row onClick={openSetup}>
                       Open Settings

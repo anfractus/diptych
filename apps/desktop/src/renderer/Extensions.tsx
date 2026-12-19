@@ -1,11 +1,13 @@
 // The Extensions section: the catalog to browse, and a page for each extension,
 // installed or not. Every AI model comes to Diptych as an extension.
 import { useCallback, useState } from 'react';
-import type { Billing, Catalog, CatalogEntry, ExtensionAuth, ExtensionInfo } from '@diptych/protocol/types.js';
+import type { Billing, Catalog, CatalogEntry, DownloadState, ExtensionAuth, ExtensionInfo } from '@diptych/protocol/types.js';
+import type { Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { Card } from './cards.js';
 import { ExtensionsIcon, FolderIcon, GridIcon, InfoIcon, RefreshIcon, SearchIcon, ToneIcon, VerifiedIcon } from './icons.js';
-import { setupNote } from './ModelMenu.js';
+import { ModelLibrary } from './ModelLibrary.js';
+import { CheckAgain, setupNote } from './ModelMenu.js';
 import { Bar } from './titlebar.js';
 
 /** The catalog as last read, and whether it is being read. */
@@ -75,6 +77,11 @@ interface Props {
   onAddFolder: () => void;
   /** Starts a chat on one of its models. */
   onChat: (ext: ExtensionInfo) => void;
+  downloads: DownloadState[];
+  libraryTick: number;
+  onNotice: (text: string, tone: Tone) => void;
+  onDownloads: (id: string, list: DownloadState[]) => void;
+  onChatModel: (ext: ExtensionInfo, model: string) => void;
 }
 
 function Verified() {
@@ -276,7 +283,8 @@ function Page(p: Props & { item: Item }) {
       {ext && !ext.status.configured ? (
         <p className="ext-note">
           <ToneIcon tone="info" />
-          {setupNote(ext)}
+          <span>{setupNote(ext)}</span>
+          {ext.auth.type === 'none' ? <CheckAgain ext={ext} onNotice={p.onNotice} /> : null}
         </p>
       ) : null}
       {ext?.status.configured && ext.status.account ? (
@@ -284,6 +292,9 @@ function Page(p: Props & { item: Item }) {
           <ToneIcon tone="ok" />
           {`Connected as ${ext.status.account}.${ext.status.detail ? ` ${ext.status.detail}` : ''}`}
         </p>
+      ) : null}
+      {ext?.downloads ? (
+        <ModelLibrary ext={ext} downloads={p.downloads} tick={p.libraryTick} onNotice={p.onNotice} onDownloads={p.onDownloads} onChat={(model) => p.onChatModel(ext, model)} />
       ) : null}
       <div className="ov-grid two">
         <Card icon={<InfoIcon />} title="About">
@@ -348,7 +359,7 @@ export function ExtensionsView(p: Props) {
         </div>
       </Bar>
       <div className="home-scroll">
-        <div className="home-content">{item ? <Page {...p} item={item} /> : <Browse {...p} items={items} />}</div>
+        <div className="home-content">{item ? <Page key={item.id} {...p} item={item} /> : <Browse {...p} items={items} />}</div>
       </div>
     </main>
   );

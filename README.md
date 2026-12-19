@@ -10,7 +10,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
 - **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
-- **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek or the OpenAI API as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can [write an extension](docs/extensions.md) for another model.
+- **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek, the OpenAI API or Ollama as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can [write an extension](docs/extensions.md) for another model.
 - **Extensions can't look around.** Each extension runs in a process of its own that can read only its own folder: it cannot open your files, write anywhere or start programs. It gets your key with each request and never keeps it.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
@@ -29,6 +29,7 @@ Every AI model comes to Diptych as an extension, from [the catalog](https://gith
 | **ChatGPT** | Sign in with your ChatGPT account | Your Plus or Pro plan |
 | **OpenAI API** | API key | Pay as you go |
 | **Claude** | API key | Pay as you go, cost shown per message |
+| **Ollama** | Run models on your computer | No API key or per-message fee for local models |
 
 DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable `deepseek-v4-pro`. Claude includes Opus, Sonnet, Haiku and Fable. Claude, ChatGPT and OpenAI models are loaded live from your account, so new models show up as soon as they are available to you.
 
@@ -89,6 +90,16 @@ Add OpenAI, paste a key from [platform.openai.com](https://platform.openai.com/a
 
 Every reply shows what it cost, prompt caching included. On models that support it, a request one model declines is answered by another Claude model, and the reply names the model that wrote it.
 
+### Ollama
+
+1. [Install Ollama](https://ollama.com/download) and open it. Diptych connects to the local service at `127.0.0.1:11434` and checks for version 0.9.0 or later.
+2. Add the Ollama extension. In the desktop app, open **Extensions → Ollama**. In the terminal, type `/extensions`, select the installed Ollama extension and press Enter.
+3. Pick a model that fits your computer. The library shows approximate download sizes and memory requirements. Choose **Download** or press Enter. Once the model is ready, choose **New chat** or press Enter again.
+
+Already know the name? Enter it in the library or type `/download ollama qwen3.5:4b` in the terminal. If Ollama is your only extension that downloads models, `/download qwen3.5:4b` works too.
+
+Downloads continue when you close Diptych. Open the library again to see progress or stop a download with **Stop** or `s`. To free up space, select **Delete** and confirm, or press `x` twice. This removes the model from Ollama for every app on this computer. Your saved chats stay in Diptych.
+
 ## Terminals
 
 Diptych can open real shell terminals next to your chats. Terminals are run by [diptych-core](https://github.com/Anfractus/diptych-core), a small program written in Rust that keeps them alive in the background: close Diptych, even close your terminal window, and your builds, servers and agents keep running.
@@ -145,6 +156,7 @@ The list keeps up as you work: save a file, let an agent edit one, or make a com
 | `/extensions` | Browse the catalog and the AI models you added |
 | `/extensions add <name>` | Add a model from the catalog, e.g. `/extensions add claude` |
 | `/extensions add <folder>`, `/extensions remove <name>` | Add an extension from a folder (not reviewed), or remove one |
+| `/download [extension] <model>` | Download a model by name, e.g. `/download ollama qwen3.5:4b` |
 | `/key <name>` | Set an extension's API key, e.g. `/key claude` |
 | `/login <name>`, `/logout <name>` | Sign in or out, e.g. `/login chatgpt` for your ChatGPT plan |
 | `/think [on\|off]` | Toggle thinking mode |
@@ -219,7 +231,8 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Claude (with an API key)
 - [x] AI models as extensions, each in a process of its own that can read only its own folder
 - [x] A catalog of extensions, added in one click from Diptych
-- [ ] Local models: Ollama, llama.cpp, LM Studio
+- [x] Local models with Ollama
+- [ ] More local model providers
 - [ ] Gemini
 - [ ] Images and file attachments
 - [ ] Keys stored in your operating system's keychain
@@ -250,7 +263,7 @@ The tests never call the real APIs, and talk to a stand-in for diptych-core. To 
 DIPTYCH_CORE=/path/to/diptych-core npm test
 ```
 
-To try the desktop app (it needs Node 22.12 or newer; the first run downloads Electron):
+To try the desktop app (it needs Node 22.13 or newer and downloads Electron on the first run):
 
 ```bash
 npm run desktop       # builds and opens it

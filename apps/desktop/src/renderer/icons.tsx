@@ -333,6 +333,21 @@ export const DownIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** Something coming to this computer: an arrow down into a tray. */
+export const DownloadIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 2.5v7.25M5 7l3 3 3-3M2.75 10.5v1.25c0 .83.67 1.5 1.5 1.5h7.5c.83 0 1.5-.67 1.5-1.5V10.5" />
+  </Icon>
+);
+
+/** A model to run: a chip with its pins. */
+export const ChipIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="8" height="8" rx="1.75" />
+    <path d="M6.5 6.5h3v3h-3zM6.25 2v2M9.75 2v2M6.25 12v2M9.75 12v2M2 6.25h2M2 9.75h2M12 6.25h2M12 9.75h2" />
+  </Icon>
+);
+
 /** A reply to a piece of text: an arrow turning toward it. */
 export const QuoteIcon = (p: IconProps) => (
   <Icon {...p}>

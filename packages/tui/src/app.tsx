@@ -27,6 +27,7 @@ import { COMMAND_HELP, parseCommand, type Command } from './commands.js';
 import { newChatId, type ServiceLink } from '@diptych/client/service.js';
 import { buildChatLines } from './render/chatLines.js';
 import { wrapLines } from './render/markdown.js';
+import { ModelLibrary } from './ui/ModelLibrary.js';
 import { TextInput, visibleInputLines } from './ui/TextInput.js';
 import { termKey, terminalName, useTerminals, type MouseEvent, type Term, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
@@ -37,7 +38,7 @@ import { parentPath, relativePath } from '@diptych/client/files/tree.js';
 import { CHANGE_MARK, CHANGE_WORD, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'confirm' | 'login' | 'terminal' | 'files';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'confirm' | 'login' | 'terminal' | 'files';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
 type SideItem = {
@@ -247,6 +248,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [showReasoning, setShowReasoning] = useState(false);
   const [keyPrompt, setKeyPrompt] = useState<{ ext: ExtensionInfo; value: string } | null>(null);
   // The extensions panel: the catalog as last read, the selected row, and what is being done.
+  const [libraryId, setLibraryId] = useState('');
+  const libraryExt = extensions.find((e) => e.id === libraryId);
   const [extPanel, setExtPanel] = useState<ExtPanel>({ loading: false, index: 0 });
   const [picker, setPicker] = useState<{ loading: boolean; items: PickerItem[]; index: number }>({ loading: false, items: [], index: 0 });
   const [loginUrl, setLoginUrl] = useState<string>();
@@ -375,6 +378,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }),
       link.on('settings.updated', ({ settings: s }) => setSettings(s)),
       link.on('extensions.updated', ({ extensions: list }) => setExtensions(list)),
+      link.on('extensions.progress', (d) => {
+        if (d.state === 'done') flash(`Downloaded ${d.model}. Press ctrl+p to pick a model.`, 'ok');
+        if (d.state === 'failed') flash(d.message || `Could not download ${d.model}.`, 'error');
+        if (d.state === 'stopped') flash(`Stopped downloading ${d.model}.`);
+      }),
       link.on('login.finished', (r) => loginWaiterRef.current?.(r)),
       link.on('warning', ({ message }) => flash(message, 'error', 20000)),
       link.onStatus((status) => {
@@ -437,7 +445,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }
       try {
         const models = await link.call('models.list', { extension: ext.id });
-        items.push({ kind: 'header', label: ext.name, hint: models.length ? undefined : 'no models found' });
+        items.push({ kind: 'header', label: ext.name, hint: models.length ? undefined : ext.downloads ? 'download a model in /extensions' : 'no models found' });
         for (const m of models) items.push({ kind: 'model', model: m });
       } catch (err) {
         items.push({ kind: 'header', label: ext.name, hint: (err as Error).message });
@@ -630,12 +638,15 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       setExtPanel((p) => ({ ...p, busy: entry.id, removing: undefined }));
       flash(`${had ? 'Updating' : 'Installing'} ${entry.name}…`);
       try {
-        const list = await link.call('extensions.install', { id: entry.id });
+        let list = await link.call('extensions.install', { id: entry.id });
+        if (list.find((e) => e.id === entry.id)?.auth.type === 'none') list = await link.call('extensions.check', { id: entry.id });
         setExtensions(list);
         const ext = list.find((e) => e.id === entry.id);
         if (!ext) return;
         if (had) flash(`${ext.name} is up to date, at ${ext.version}.`, 'ok');
-        else if (ext.status.configured) await switchTo(ext, `Installed ${ext.name}.`);
+        else if (ext.downloads && ext.status.configured && !(await link.call('models.list', { extension: ext.id })).length) {
+          flash(`Installed ${ext.name}. Press Enter in /extensions to download a model.`, 'ok', 10000);
+        } else if (ext.status.configured) await switchTo(ext, `Installed ${ext.name}.`);
         else if (ext.auth.type === 'apiKey') {
           flash(`Installed ${ext.name}. Paste your API key to start.`, 'ok', 8000);
           askKey(ext);
@@ -667,8 +678,11 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     files.close();
     setExtPanel((p) => ({ ...p, index: 0, removing: undefined }));
     setMode('extensions');
+    for (const ext of extRef.current) {
+      if (ext.auth.type === 'none') void link.call('extensions.check', { id: ext.id }).catch(() => undefined);
+    }
     void loadCatalog(false);
-  }, [files.close, loadCatalog, terms.hide]);
+  }, [files.close, link, loadCatalog, terms.hide]);
 
   const extRows = useMemo((): ExtRow[] => {
     const entries = extPanel.catalog?.entries ?? [];
@@ -687,6 +701,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const ext = row.installed;
     if (!ext) return void (row.entry && installExtension(row.entry));
     if (ext.update && row.entry) return void installExtension(row.entry);
+    if (ext.downloads && (ext.status.configured || ext.auth.type === 'none')) {
+      setLibraryId(ext.id);
+      return setMode('library');
+    }
     if (!ext.status.configured) {
       if (ext.auth.type === 'apiKey') return askKey(ext);
       if (ext.auth.type === 'signin') return void doLogin(ext);
@@ -747,6 +765,26 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     [files.openChanges, terms.hide],
   );
 
+  const downloadModel = useCallback(async (name: string | undefined, model: string) => {
+    const choices = extRef.current.filter((e) => e.downloads);
+    const ext = name ? findExtension(extRef.current, name)
+      : choices.length === 1 ? choices[0] : choices.find((e) => e.id === settings.provider);
+    if (!ext) {
+      if (name) return flash(`No extension named "${name}". Type /extensions to see yours.`, 'error');
+      return flash(choices.length ? 'Name an extension with /download <extension> <model>.' : 'Add an extension that downloads models in /extensions.', 'error');
+    }
+    if (!ext.downloads) return flash(`${ext.name} does not download models.`, 'error');
+    try {
+      const id = ext.id;
+      const ready = ext.auth.type === 'none' ? (await link.call('extensions.check', { id })).find((e) => e.id === id) : ext;
+      if (!ready?.status.configured) return flash(ready ? setupCommand(ready) : 'Extension removed.', 'error');
+      await link.call('extensions.download', { id, model });
+      flash(`Downloading ${model}. Open ${ext.name} in /extensions to see progress or stop it.`);
+    } catch (err) {
+      flash((err as Error).message, 'error');
+    }
+  }, [flash, link, settings.provider]);
+
   const runCommand = useCallback(
     (cmd: Command) => {
       switch (cmd.kind) {
@@ -754,6 +792,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return startNewChat();
         case 'model':
           return void openPicker();
+        case 'download':
+          return void downloadModel(cmd.name, cmd.model);
         case 'key': {
           const ext = findExtension(extRef.current, cmd.name);
           if (!ext) return flash(`No extension named "${cmd.name}". Type /extensions to see yours.`, 'error');
@@ -817,7 +857,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           return flash(cmd.message, 'error');
       }
     },
-    [addExtension, current.messages.length, doLogin, doLogout, files.close, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, removeExtension, settings.currency, settings.thinking, startNewChat, terms.groups, terms.hide, updateSettings],
+    [addFromCommand, askKey, current.messages.length, doLogin, doLogout, downloadModel, openExtensions, files.close, flash, newTerminal, onQuit, openChanges, openFiles, openPicker, removeExtension, settings.currency, settings.thinking, startNewChat, terms.groups, terms.hide, updateSettings],
   );
 
   const onSubmit = useCallback(
@@ -1019,6 +1059,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       if (key.escape || key.return || inp === 'q') setMode('input');
       return;
     }
+    if (mode === 'library') {
+      if (!libraryExt) setMode('extensions');
+      return;
+    }
     if (mode === 'extensions') {
       const row = extRows[Math.min(extPanel.index, extRows.length - 1)];
       if (key.escape && extPanel.removing) return setExtPanel((p) => ({ ...p, removing: undefined }));
@@ -1149,7 +1193,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // ---------- Views ----------
   const curExt = extensions.find((e) => e.id === settings.provider);
   const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
-  const configured = Boolean(curExt?.status.configured);
+  const configured = Boolean(curExt?.status.configured && settings.model);
   const modelName = look ? `${look.name}${settings.model ? ` · ${settings.model}` : ''}` : 'No model';
   const chatCost = current.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
   const hasCost = current.messages.some((m) => m.costUsd !== undefined);
@@ -1212,6 +1256,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     const stateOf = (row: ExtRow): string => {
       const ext = row.installed;
       if (extPanel.busy === row.id) return chalk.yellow(ext ? 'updating…' : 'installing…');
+      if (extPanel.removing === row.id && ext?.auth.type === 'none') return chalk.red('press x again to remove the extension');
       if (extPanel.removing === row.id) return chalk.red(`press x again to remove it · its ${ext?.auth.type === 'signin' ? 'sign-in' : 'key'} stays saved`);
       if (!ext) {
         if (row.entry?.unsupported === 'newer') return chalk.red('needs a newer Diptych');
@@ -1220,7 +1265,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }
       const from = ext.local ? chalk.gray(' · from a folder, not reviewed') : '';
       if (ext.update) return chalk.yellow(`${ext.update} is out · enter updates`) + from;
-      if (ext.status.configured) return chalk.green('ready') + from;
+      if (ext.status.configured) return chalk.green(ext.downloads ? 'enter opens models' : 'ready') + from;
       const how = ext.auth.type === 'apiKey' ? 'enter adds your key' : ext.auth.type === 'signin' ? 'enter signs in' : (ext.status.detail ?? 'not ready');
       return chalk.yellow(`not set up · ${how}`) + from;
     };
@@ -1276,7 +1321,22 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
 
   let panel: React.ReactNode;
   if (mode === 'help') panel = <Text>{helpLines().join('\n')}</Text>;
-  else if (mode === 'extensions') panel = <Text>{extensionLines().join('\n')}</Text>;
+  else if (mode === 'library' && libraryExt) {
+    panel = (
+      <ModelLibrary
+        ext={libraryExt}
+        link={link}
+        width={innerW}
+        height={chatInnerH}
+        flash={flash}
+        onClose={() => setMode('extensions')}
+        onChoose={(model) => {
+          updateSettings({ provider: libraryExt.id, model });
+          startNewChat();
+        }}
+      />
+    );
+  } else if (mode === 'extensions') panel = <Text>{extensionLines().join('\n')}</Text>;
   else if (mode === 'picker') panel = <Text>{pickerLines().join('\n')}</Text>;
   else if (mode === 'prompt' && keyPrompt) {
     const ext = keyPrompt.ext;
@@ -1623,6 +1683,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
               placeholder={
                 configured && look
                   ? `Message ${look.name}… (/ for commands)`
+                  : curExt?.auth.type === 'none'
+                    ? curExt.status.configured ? 'Pick a model with ctrl+p or open /extensions' : setupCommand(curExt)
                   : curExt
                     ? `Type ${setupCommand(curExt)} to get started`
                     : extensions.length

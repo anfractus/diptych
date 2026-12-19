@@ -12,6 +12,7 @@
     { "path": "extensions/openai" },
     { "path": "extensions/chatgpt" },
     { "path": "extensions/claude" },
+    { "path": "extensions/ollama" },
     { "path": "extensions/example" }
   ]
 }

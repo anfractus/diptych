@@ -1,6 +1,7 @@
 export type Command =
   | { kind: 'new' }
   | { kind: 'model' }
+  | { kind: 'download'; name?: string; model: string }
   /** `name`: an extension, by its id or the name after the dot; the app finds it. */
   | { kind: 'key'; name: string }
   | { kind: 'login'; name?: string }
@@ -30,6 +31,7 @@ export const COMMAND_HELP: [string, string][] = [
   ['/extensions add <name>', 'add one from the catalog, e.g. /extensions add claude'],
   ['/extensions add <folder>', 'add one from a folder (not reviewed)'],
   ['/extensions remove <name>', 'remove an extension'],
+  ['/download [name] <model>', 'download a model, e.g. /download qwen3.5:4b'],
   ['/key <name>', 'set an API key, e.g. /key claude'],
   ['/login <name>', 'sign in, e.g. /login chatgpt'],
   ['/logout <name>', 'sign out'],
@@ -68,6 +70,10 @@ export function parseCommand(raw: string): Command | undefined {
     case 'model':
     case 'models':
       return { kind: 'model' };
+    case 'download':
+      if (rest.length === 1) return { kind: 'download', model: rest[0] };
+      if (rest.length === 2) return { kind: 'download', name: arg, model: rest[1] };
+      return { kind: 'error', message: 'Usage: /download [extension] <model>' };
     case 'key':
       if (arg && rest.length === 1) return { kind: 'key', name: arg };
       return { kind: 'error', message: 'Usage: /key <name>, e.g. /key claude' };

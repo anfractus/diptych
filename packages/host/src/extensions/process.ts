@@ -87,7 +87,11 @@ export class ExtensionProcess {
   }
 
   notify<N extends keyof ServiceNotices>(method: N, params: ServiceNotices[N]): void {
-    this.write({ jsonrpc: '2.0', method, params });
+    // A cancellation during startup must arrive after the request it cancels.
+    const ready = this.ready;
+    void ready?.then(() => {
+      if (this.ready === ready) this.write({ jsonrpc: '2.0', method, params });
+    }, () => undefined);
   }
 
   /** Ends the process and waits until it has. */

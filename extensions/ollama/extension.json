@@ -1,0 +1,18 @@
+{
+  "id": "anfractus.ollama",
+  "name": "Ollama",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "Open models that run on your own computer, through Ollama: Qwen, Gemma, DeepSeek R1, Ministral, gpt-oss and Llama. Download them here; your chats never leave your computer, and there is nothing to pay.",
+  "license": "AGPL-3.0-only",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "L",
+    "billing": "local",
+    "auth": { "type": "none" },
+    "thinking": true,
+    "downloads": true
+  },
+  "env": ["DIPTYCH_OLLAMA_BASE_URL"]
+}

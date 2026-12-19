@@ -106,6 +106,7 @@ serve({
 | `provider.billing` | `api` (pay as you go), `plan` (a subscription) or `local` (on the person's computer) |
 | `provider.auth` | `{ "type": "apiKey", "keyUrl": "…" }` for an API key (Diptych links to `keyUrl`, which must be https), `{ "type": "signin", "label": "Sign in with …" }` for a sign-in in the browser, or `{ "type": "none" }` |
 | `provider.thinking` | Whether any of its models can think before answering, so Diptych offers the thinking switch |
+| `provider.downloads` | Optional. Set to `true` to show a model library and support downloads by name. |
 | `env` | Up to 10 names that start with `DIPTYCH_`, passed on from the environment. Use them for settings a test needs, such as the address of a stand-in server. |
 
 ## Writing it with `@diptych/extension`
@@ -119,6 +120,7 @@ serve({
   status,    // optional: for extensions with nothing to set up, whether it can chat now
   signIn,    // for "signin" extensions
   signOut,   // for "signin" extensions
+  library, download, removeModel, // for providers with downloads enabled
 });
 ```
 
@@ -131,6 +133,18 @@ async models({ secrets, save }) {
 ```
 
 `id` (up to 200 characters) is what `chat` gets back as `model`; `label` (up to 100) is what people see. `images` says whether the model can read pictures; leave it out when you don't know. `note` is a few words shown beside it. Diptych shows up to 500 models.
+
+### Downloading models
+
+An extension with `provider.downloads` supplies three handlers. The [Ollama extension](../extensions/ollama/src/ollama.ts) delegates storage to a local program. The extension itself has no permission to write files.
+
+- `library({ secrets })` returns `{ models, moreUrl? }`. Give each entry an `id`, a `label` and an `installed` boolean. Include models installed outside Diptych so people can manage them here too. You can supply `bytes`, `memoryGb`, `license`, `licenseUrl`, `page`, `thinking`, `images` and `note`. Set `chat: false` on an installed model that cannot chat. The optional `moreUrl` points to a list of other models.
+- `download({ model, secrets, signal, progress })` receives a model name from the library or one the person typed. Validate it against your provider's naming rules. Call `progress(status, completed, total)` with byte counts when known, or `progress(status)` to keep the last counts. Pass `signal` to the operation so it stops when cancelled. Resolve only after the download finishes. If the installed id differs from the requested name, return `{ chatModel: id }`. Return `{ chatModel: null }` for models that cannot chat.
+- `removeModel({ model, secrets })` deletes that model. Diptych asks for the library again after removal. Keep `models()` limited to models that are ready to chat.
+
+Diptych accepts up to 500 library entries. Model names start with an ASCII letter or digit, contain at most 200 characters, and may also use `._:/@+-`. The service runs at most three downloads at a time across extensions. Asking twice for the same extension and model follows the existing download.
+
+For `auth.type` set to `none`, use `status({ secrets })` to check whether the program you need is running. Return `{ configured: false, detail, link }` with an explanation and an optional web link when the person needs to start or install something. A running program with an empty library is ready to download models and should return `{ configured: true }`.
 
 ### Replies
 
@@ -192,18 +206,22 @@ Every message is one line of JSON, up to 16 MiB. Write nothing else to stdout: a
 |---|---|---|---|
 | `initialize` | `{ protocol, host: { name, version } }` | `{ protocol }` | 15 s |
 | `models.list` | `{ secrets }` | `{ models: [{ id, label, thinking?, images?, note? }] }` | 60 s |
+| `models.library` | `{ secrets }` | `{ models, moreUrl? }` | 60 s |
+| `models.download` | `{ id, model, secrets }` | `{ chatModel?: string \| null }` when complete | no limit |
+| `models.remove` | `{ model, secrets }` | `{}` | 60 s |
 | `chat.stream` | `{ id, secrets, model, messages, system?, thinking, effort }` | `{}`, once the reply is written | no limit |
-| `account.status` | `{ secrets }` | `{ configured, account?, detail?, link? }` | 60 s |
+| `account.status` | `{ secrets }` | `{ configured, account?, detail?, link? }` | 10 s |
 | `signin.start` | `{ secrets }` | `{ url }`, as soon as the page is ready | 30 s |
 | `signin.cancel` | `{}` | `{}` | 5 s |
 | `signout` | `{ secrets }` | `{ secrets, status, revoked }` | 60 s |
 
-**Notices from Diptych:** `chat.cancel { id }` stops the reply with that `id`.
+**Notices from Diptych:** `chat.cancel { id }` stops the reply with that `id`. `models.cancel { id }` stops a download. Diptych allows five seconds for cancellation before it stops waiting.
 
 **Notices to Diptych:**
 
 | Method | Params |
 |---|---|
+| `models.progress` | `{ id, status, completed?, total? }` using the download's `params.id` |
 | `chat.text` | `{ id, text }` |
 | `chat.reasoning` | `{ id, text }` |
 | `chat.usage` | `{ id, usage: { inputTokens, outputTokens, cachedInputTokens?, reasoningTokens? }, costUsd?, model? }` |

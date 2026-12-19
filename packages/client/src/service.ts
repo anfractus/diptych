@@ -65,7 +65,7 @@ export async function openService(app: AppInfo): Promise<ServiceClient> {
   const outdated = client.info.protocol !== PROTOCOL || client.info.build !== serviceBuildId(serviceMain());
   if (!outdated) return client;
   const status = await client.call('service.status', {}).catch(() => undefined);
-  if (status && status.streaming === 0 && !status.loginActive) {
+  if (status && status.streaming === 0 && !status.loginActive && !status.downloading) {
     await client.call('service.stop', {}).catch(() => undefined);
     await client.closed;
     client = await connectOrStart({ ...app, start: startService });
@@ -73,7 +73,7 @@ export async function openService(app: AppInfo): Promise<ServiceClient> {
   if (client.info.protocol !== PROTOCOL) {
     client.close();
     throw new ServiceError(
-      'An older Diptych service is still busy writing a reply. Try again when it is done, or stop it with: diptych service stop',
+      'An older Diptych service is still busy. Try again when it is done, or stop it with: diptych service stop',
       'protocol',
     );
   }
