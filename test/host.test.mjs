@@ -26,6 +26,7 @@ before(async () => {
   process.env.DIPTYCH_OPENAI_AUTH_BASE = `${mock.base}/auth`;
   process.env.DIPTYCH_CLAUDE_BASE_URL = `${mock.base}/claude`;
   process.env.DIPTYCH_OLLAMA_BASE_URL = `${mock.base}/ollama`;
+  process.env.DIPTYCH_GEMINI_BASE_URL = `${mock.base}/gemini`;
   // A key in the person's own environment: no extension may see it.
   process.env.ANTHROPIC_API_KEY = 'sk-ant-from-the-environment';
   siwc = await import('../extensions/chatgpt/lib/siwc.js');
@@ -35,7 +36,7 @@ before(async () => {
   protocol = await import('../packages/protocol/dist/index.js');
   ({ Extensions } = await import('../packages/host/dist/extensions/registry.js'));
   reg = newRegistry();
-  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example', 'ollama']) await reg.addLocal(built(name));
+  for (const name of ['deepseek', 'chatgpt', 'openai', 'claude', 'example', 'ollama', 'gemini']) await reg.addLocal(built(name));
 });
 after(async () => {
   await reg?.stopAll();
@@ -61,6 +62,7 @@ const OPENAI = 'anfractus.openai';
 const CLAUDE = 'anfractus.claude';
 const ECHO = 'anfractus.example';
 const OLLAMA = 'anfractus.ollama';
+const GEMINI = 'anfractus.gemini';
 
 /** Sets an extension's secrets as the service keeps them. */
 function secrets(id, value, status) {
@@ -144,7 +146,7 @@ test('Extensions: manifests are checked before anything runs', () => {
 
 test('Extensions: added from folders, listed without secrets, and removed', async () => {
   const infos = reg.infos();
-  assert.deepEqual(infos.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OLLAMA, OPENAI].sort());
+  assert.deepEqual(infos.map((e) => e.id).sort(), [CHATGPT, CLAUDE, DEEPSEEK, ECHO, OLLAMA, OPENAI, GEMINI].sort());
   const claude = infos.find((e) => e.id === CLAUDE);
   assert.equal(claude.mark, 'C');
   assert.equal(claude.local, true);
@@ -153,9 +155,9 @@ test('Extensions: added from folders, listed without secrets, and removed', asyn
   assert.equal(infos.find((e) => e.id === ECHO).status.configured, true);
   // The list is kept, and a new registry reads it back.
   const listed = JSON.parse(fs.readFileSync(path.join(process.env.DIPTYCH_HOME, 'extensions', 'installed.json'), 'utf8'));
-  assert.equal(listed.length, 6);
+  assert.equal(listed.length, 7);
   const again = newRegistry();
-  assert.equal(again.infos().length, 6);
+  assert.equal(again.infos().length, 7);
   assert.deepEqual(again.problems, []);
   await again.stopAll();
   // A folder whose manifest is wrong is refused, and nothing is copied.
@@ -164,7 +166,7 @@ test('Extensions: added from folders, listed without secrets, and removed', asyn
   await assert.rejects(reg.addLocal(bad), /id/);
   await assert.rejects(reg.addLocal('relative/folder'), /full path/);
   fs.rmSync(bad, { recursive: true, force: true });
-  assert.equal(reg.infos().length, 6);
+  assert.equal(reg.infos().length, 7);
 });
 
 test('Extensions: the example answers, thinks, stops, and its words come clean', async () => {
@@ -775,6 +777,31 @@ test('Extensions: downloads share three slots and release them on cancellation',
   for (const name of names) reg.cancelDownload(OLLAMA, name);
   await until(() => reg.downloading === 0, 'all download slots to be free');
   for (const name of names) assert.equal(progress.findLast((p) => p.model === name).state, 'stopped');
+});
+
+test('Gemini: live models are paginated and specialized models are hidden', async () => {
+  secrets(GEMINI, { apiKey: 'test-gemini' });
+  const models = await reg.listModels(GEMINI);
+  assert.deepEqual(models.map((m) => m.id), ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
+});
+
+test('Gemini: pictures, system instructions, thinking, usage and interrupted streams', async () => {
+  secrets(GEMINI, { apiKey: 'test-gemini' });
+  const picture = { name: 'picture.png', type: 'image/png', kind: 'image', data: 'aGVsbG8=' };
+  const result = await collect(chat(GEMINI, req({ model: 'gemini-4-hydrogen', effort: 'max', messages: [{ role: 'user', content: 'Hello', createdAt: '', files: [picture] }] })));
+  assert.equal(result.text, 'Hello from Gemini.');
+  assert.equal(result.reasoning, 'Thinking.');
+  assert.deepEqual(result.usage, { inputTokens: 40, outputTokens: 20, cachedInputTokens: 10, reasoningTokens: 8 });
+  assert.equal(result.cost, undefined);
+  assert.equal(mock.state.lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'XHIGH');
+  assert.equal(mock.state.lastGeminiBody.systemInstruction.parts[0].text, 'Keep it short.');
+  assert.deepEqual(mock.state.lastGeminiBody.contents[0].parts[1].inlineData, { mimeType: 'image/png', data: picture.data });
+  await collect(chat(GEMINI, req({ model: 'gemini-3.5-flash-lite', thinking: false })));
+  assert.equal(mock.state.lastGeminiBody.generationConfig.thinkingConfig.thinkingLevel, 'MINIMAL');
+  await assert.rejects(collect(chat(GEMINI, req({ model: 'gemini-4-carbon', messages: [{ role: 'user', content: 'drop', createdAt: '' }] }))), /stopped before/);
+  secrets(GEMINI, { apiKey: 'bad' });
+  await assert.rejects(reg.listModels(GEMINI), /did not accept/);
+  secrets(GEMINI, {});
 });
 
 test('Extensions: removing one stops it and forgets its models', async () => {

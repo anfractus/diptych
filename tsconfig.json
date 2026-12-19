@@ -13,6 +13,7 @@
     { "path": "extensions/chatgpt" },
     { "path": "extensions/claude" },
     { "path": "extensions/ollama" },
+    { "path": "extensions/gemini" },
     { "path": "extensions/example" }
   ]
 }

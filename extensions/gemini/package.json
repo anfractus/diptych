@@ -1,0 +1,17 @@
+{
+  "name": "@diptych/ext-gemini",
+  "version": "1.0.0",
+  "description": "The Gemini extension for Diptych",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*.js": {
+      "types": "./lib/*.d.ts",
+      "default": "./lib/*.js"
+    }
+  },
+  "dependencies": {
+    "@diptych/extension": "0.1.0"
+  }
+}

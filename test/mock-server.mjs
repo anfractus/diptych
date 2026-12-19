@@ -33,7 +33,7 @@ function ollamaState() {
 export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
-  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, tokenRequests: [], ollama: ollamaState() };
+  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, lastGeminiBody: null, tokenRequests: [], ollama: ollamaState() };
   let base = '';
 
   const sse = (res) => res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
@@ -69,6 +69,32 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, base);
     const p = url.pathname;
+
+    if (p.startsWith('/gemini/')) {
+      if (req.headers['x-goog-api-key'] !== 'test-gemini') {
+        res.writeHead(403);
+        return res.end('Denied');
+      }
+      if (p === '/gemini/models') {
+        const models = ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-4-live', 'gemini-embedding'].map((id) => ({
+          name: 'models/' + id, displayName: id, supportedGenerationMethods: ['generateContent'], thinking: true,
+        }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify(url.searchParams.has('pageToken') ? { models: models.slice(2) } : { models: models.slice(0, 2), nextPageToken: 'next' }));
+      }
+      if (p.endsWith(':streamGenerateContent')) {
+        const body = JSON.parse(await readBody(req));
+        state.lastGeminiBody = body;
+        sse(res);
+        const event = (data) => res.write('data: ' + JSON.stringify(data) + '\r\n\r\n');
+        if (body.generationConfig.thinkingConfig?.includeThoughts) event({ candidates: [{ content: { parts: [{ text: 'Thinking.', thought: true }] } }] });
+        await wait(delayMs);
+        event({ candidates: [{ content: { parts: [{ text: 'Hello from Gemini.' }] } }] });
+        if (body.contents.at(-1).parts[0].text === 'drop') return res.end();
+        event({ candidates: [{ finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 12, cachedContentTokenCount: 10, thoughtsTokenCount: 8 } });
+        return res.end();
+      }
+    }
 
     // ---------- OpenAI sign-in ----------
     if (p === '/auth/.well-known/openid-configuration') {

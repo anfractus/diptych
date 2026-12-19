@@ -29,6 +29,7 @@ Every AI model comes to Diptych as an extension, from [the catalog](https://gith
 | **ChatGPT** | Sign in with your ChatGPT account | Your Plus or Pro plan |
 | **OpenAI API** | API key | Pay as you go |
 | **Claude** | API key | Pay as you go, cost shown per message |
+| **Gemini** | API key | Free or paid tier, token usage shown |
 | **Ollama** | Run models on your computer | No API key or per-message fee for local models |
 
 DeepSeek includes the latest `deepseek-flash` (V4.1 Flash) and the most capable `deepseek-v4-pro`. Claude includes Opus, Sonnet, Haiku and Fable. Claude, ChatGPT and OpenAI models are loaded live from your account, so new models show up as soon as they are available to you.
@@ -89,6 +90,14 @@ Add OpenAI, paste a key from [platform.openai.com](https://platform.openai.com/a
 3. Press `ctrl+p` and pick a Claude model.
 
 Every reply shows what it cost, prompt caching included. On models that support it, a request one model declines is answered by another Claude model, and the reply names the model that wrote it.
+
+### Gemini
+
+1. Create an API key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. Add Gemini in Extensions and enter the key, or type `/extensions add gemini` and `/key gemini` in the terminal.
+3. Choose a model. Diptych reads the available chat models from the API and shows text, thinking summaries and token usage as they arrive. Models that require thinking use their lowest supported level when thinking is turned off.
+
+Google determines billing from your project's service tier. Diptych displays token usage for Gemini.
 
 ### Ollama
 
@@ -233,7 +242,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] A catalog of extensions, added in one click from Diptych
 - [x] Local models with Ollama
 - [ ] More local model providers
-- [ ] Gemini
+- [x] Gemini
 - [ ] Images and file attachments
 - [ ] Keys stored in your operating system's keychain
 - [ ] Multiple ChatGPT accounts

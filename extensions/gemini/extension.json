@@ -1,0 +1,17 @@
+{
+  "id": "anfractus.gemini",
+  "name": "Gemini",
+  "version": "1.0.0",
+  "publisher": "Anfractus",
+  "description": "Google Gemini models with an API key from Google AI Studio. Chat with text and pictures, stream replies and thinking summaries, and see token usage.",
+  "license": "AGPL-3.0-only",
+  "main": "main.mjs",
+  "protocol": 1,
+  "provider": {
+    "mark": "M",
+    "billing": "api",
+    "auth": { "type": "apiKey", "keyUrl": "https://aistudio.google.com/apikey" },
+    "thinking": true
+  },
+  "env": ["DIPTYCH_GEMINI_BASE_URL"]
+}
