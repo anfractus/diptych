@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 // The Extensions section: the catalog to browse, and a page for each extension,
 // installed or not. Every AI model comes to Diptych as an extension.
 import { useCallback, useState } from 'react';
@@ -150,7 +151,7 @@ function ExtCard({ item, busy, onOpen, onInstall, onChat }: { item: Item; busy: 
   return (
     <article className="ext-card" aria-label={item.name} onClick={() => onOpen(item.id)}>
       <header className="ext-card-head">
-        <span className="provider-mark">{item.mark}</span>
+        <ProviderLogo className="provider-mark" id={item.id} mark={item.mark} />
         <div className="ext-card-title">
           <h4>
             <button type="button" className="ext-name" onClick={() => onOpen(item.id)}>
@@ -236,7 +237,7 @@ function Page(p: Props & { item: Item }) {
   return (
     <>
       <header className="ext-hero">
-        <span className="provider-mark big">{item.mark}</span>
+        <ProviderLogo className="provider-mark big" id={item.id} mark={item.mark} />
         <div className="ext-hero-text">
           <h2>{item.name}</h2>
           <p className="ext-by">

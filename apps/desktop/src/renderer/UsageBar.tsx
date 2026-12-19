@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 import { useEffect, useState } from 'react';
 import { LEGACY_PROVIDERS, providerLook } from '@diptych/protocol/extension.js';
 import type { ChatSummary, ExtensionInfo, UsageSummary } from '@diptych/protocol/types.js';
@@ -54,7 +55,7 @@ export function UsageBar({ usage, extensions, selected }: { usage: UsageSummary 
         return (
           <div className="usage-provider" key={id}>
             <button type="button" className="usage-count" title={title} onClick={() => api.openSettings('overview')}>
-              <span className="usage-mark">{look.mark}</span><strong>{look.name}</strong>
+              <ProviderLogo className="usage-mark" id={id} mark={look.mark} /><strong>{look.name}</strong>
               <span>5h <b>{rows ? compact(five) : '—'}</b></span>
               <span>7d <b>{rows ? compact(week) : '—'}</b> tokens</span>
               {extension?.billing === 'api' && costs.length > 0 && <span title="Recorded cost in the last 7 days">· {usd(cost)}</span>}

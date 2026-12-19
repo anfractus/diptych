@@ -4411,3 +4411,12 @@ kbd {
 .extensions .ext-note:has(.lib-actions) > span:first-of-type {
   flex-basis: 200px;
 }
+
+/* Keep provider artwork legible at each tile size in either theme. */
+:is(.pmark, .provider-mark, .usage-mark, .bars-badge):has(.provider-art) {
+  overflow: hidden;
+  background: white;
+  padding: 0;
+}
+.provider-art { display: block; width: 100%; height: 100%; object-fit: contain; }
+.account-brand { display: flex; align-items: center; gap: 8px; }

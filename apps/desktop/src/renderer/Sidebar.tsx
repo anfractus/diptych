@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 // The chosen section's list: the chats, or the terminals on every machine; the theme at the foot.
 import { useState } from 'react';
 import { WAITING_MARK, activityOf, cleanText, describeActivity } from '@diptych/client/terminal/activity.js';
@@ -7,7 +8,6 @@ import type { ChatSummary, ExtensionInfo } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
 import { ChangesIcon, CloseIcon, FolderIcon, MoonIcon, NewChatIcon, PlusIcon, SearchIcon } from './icons.js';
-import { ProviderMark } from './ModelMenu.js';
 import type { Theme } from './theme.js';
 
 interface Props {
@@ -145,7 +145,7 @@ export function Sidebar(p: Props) {
               {p.extensions.map((e) => (
                 <li key={e.id}>
                   <button type="button" className={`item ext-item${p.shownExt === e.id ? ' active' : ''}`} onClick={() => p.onOpenExt(e.id)}>
-                    <ProviderMark mark={e.mark} />
+                    <ProviderLogo id={e.id} mark={e.mark} />
                     <span className="item-text">{e.name}</span>
                     {e.update ? <span className="item-note">update</span> : !e.status.configured ? <span className="item-note">{e.auth.type === 'none' ? 'not ready' : 'set up'}</span> : e.local ? <span className="item-note">folder</span> : null}
                   </button>

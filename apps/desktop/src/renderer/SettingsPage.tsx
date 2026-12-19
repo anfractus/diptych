@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 // The settings window: usage at a glance, keys, sign-in and preferences. It shows no text from chats, terminals or machines: usage
 // comes as counts only. A key typed here goes to the main process once and
 // is never shown again, here or anywhere.
@@ -75,7 +76,7 @@ function KeyAccount({ ext }: { ext: ExtensionInfo }) {
   return (
     <section className="account" aria-label={ext.name}>
       <div className="account-head">
-        <h3>{ext.name}</h3>
+        <h3 className="account-brand"><ProviderLogo id={ext.id} mark={ext.mark} />{ext.name}</h3>
         <Pill on={configured}>{configured ? 'Key saved' : 'No key'}</Pill>
       </div>
       <p className="account-text">
@@ -173,7 +174,7 @@ function SignInAccount({ ext, signingIn, busyElsewhere }: { ext: ExtensionInfo; 
   return (
     <section className="account" aria-label={ext.name}>
       <div className="account-head">
-        <h3>{ext.name}</h3>
+        <h3 className="account-brand"><ProviderLogo id={ext.id} mark={ext.mark} />{ext.name}</h3>
         <Pill on={configured}>{signingIn ? 'Signing in…' : configured ? 'Signed in' : signedIn ? 'Not ready' : 'Not connected'}</Pill>
       </div>
       <p className="account-text">{text}</p>
@@ -211,7 +212,7 @@ function ReadyAccount({ ext }: { ext: ExtensionInfo }) {
   return (
     <section className="account" aria-label={ext.name}>
       <div className="account-head">
-        <h3>{ext.name}</h3>
+        <h3 className="account-brand"><ProviderLogo id={ext.id} mark={ext.mark} />{ext.name}</h3>
         <Pill on={configured}>{configured ? 'Ready' : 'Not ready'}</Pill>
       </div>
       <p className="account-text">

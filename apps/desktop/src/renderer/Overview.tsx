@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 // The settings window's first page: usage at a glance, counted from the
 // chats saved on this computer. The service sends numbers only, never text.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -220,7 +221,7 @@ function ProviderCard({ ext, state, go }: { ext: ExtensionInfo; state: AccountsS
   return (
     <section className="ov-card provider" aria-label={ext.name}>
       <header className="ov-head">
-        <span className="provider-mark">{ext.mark}</span>
+        <ProviderLogo className="provider-mark" id={ext.id} mark={ext.mark} />
         <h3>{ext.name}</h3>
         <span className={`pill${on ? ' on' : ''}`}>{on ? (kind === 'signin' ? 'Signed in' : kind === 'apiKey' ? 'Key saved' : 'Ready') : 'Not set up'}</span>
       </header>

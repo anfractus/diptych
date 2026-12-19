@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 // Which model answers: a chip in the message box, and the menu it opens
 // upward, with a search, the options and the models of every extension added.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey } from 'react';
@@ -17,15 +18,6 @@ interface ProviderModels {
   /** Fixed by adding an extension. */
   browse?: boolean;
   page?: string;
-}
-
-/** A provider's mark: its letter on a small round tile. */
-export function ProviderMark({ mark }: { mark: string }) {
-  return (
-    <span className="pmark" aria-hidden="true">
-      {mark}
-    </span>
-  );
 }
 
 /** What an extension that is not set up needs, in a few words. */
@@ -72,7 +64,7 @@ function ModelRow({ m, mark, current, onPick }: { m: ModelInfo; mark: string; cu
   const tag = tagOf(m.note);
   return (
     <button type="button" role="option" aria-selected={current} data-row className={`menu-item mm-row${current ? ' current' : ''}`} title={m.note} onClick={() => onPick(m)}>
-      <ProviderMark mark={mark} />
+      <ProviderLogo id={m.provider} mark={mark} />
       <span className="menu-label">{m.label}</span>
       {tag ? <span className="mm-tag">{tag}</span> : null}
       {current ? <CheckIcon size={15} className="menu-check" /> : null}
@@ -263,7 +255,7 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
         aria-expanded={open}
         title={look ? `${look.name} · ${chipLabel}` : chipLabel}
       >
-        <ProviderMark mark={look?.mark ?? '+'} />
+        <ProviderLogo id={settings.provider} mark={look?.mark ?? '+'} />
         <span className="chip-model">{chipLabel}</span>
         <ChevronDownIcon size={14} className="caret" />
       </button>
@@ -357,7 +349,7 @@ export function ModelPicker({ settings, extensions, onNotice, onBrowse }: { sett
                     onMouseEnter={() => openFly(id, false)}
                     onClick={() => openFly(id, true)}
                   >
-                    <ProviderMark mark={markOf(id)} />
+                    <ProviderLogo id={id} mark={markOf(id)} />
                     <span className="menu-label">{providerLook(id, extensions).name}</span>
                     {configured(id) ? null : <span className="mm-soon">Set up</span>}
                     <ChevronRightIcon size={14} className="mm-chev" />

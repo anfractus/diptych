@@ -1,3 +1,4 @@
+import { ProviderLogo } from './ProviderLogo.js';
 // The overview's charts, drawn by hand: a calendar of days, a line over days
 // and bars by model. Text stays the page's own size at any window width.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -267,7 +268,7 @@ export function BarChart({ items, metric, markOf }: { items: ModelTotals[]; metr
           {bars.map((b) => (
             <div key={`${b.provider}/${b.model}`} className="bars-col" title={`${b.model}: ${compact(b.tokens)} tokens, ${b.replies} ${b.replies === 1 ? 'reply' : 'replies'}, ${usd(b.cost)}`}>
               <div className="bars-stack" style={{ height: `${top ? (b[metric] / top) * 100 : 0}%` }}>
-                <span className="bars-badge">{initial(b)}</span>
+                <ProviderLogo className="bars-badge" id={b.provider} mark={initial(b)} />
                 <div className="bars-bar" />
               </div>
             </div>
