@@ -630,6 +630,15 @@ kbd {
   padding: 0 0 12px;
 }
 
+.app:not(.side-hidden) .activity,
+.app:not(.side-hidden) .tb-logo {
+  box-shadow: inset -1px 0 var(--line);
+}
+
+.app:not(.side-hidden) .tb-logo {
+  align-self: stretch;
+}
+
 .act-group {
   display: flex;
   flex-direction: column;
