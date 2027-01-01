@@ -148,7 +148,7 @@ Scroll back with the mouse wheel or `shift+pgup` to see the terminal's whole his
 
 The mouse works the way you expect: click a terminal to type into it, click a chat or terminal in the list to open it, and programs that use the mouse, such as editors and system monitors, get your clicks and scrolls. While a terminal is on screen, hold `shift` as you drag to select text.
 
-**Workspaces.** The list gathers your terminals by the folder they started in, so each project is a workspace of its own, named after its folder. Press `enter`, `→` or `←` on a workspace to fold it away, and `n` to open another terminal there. A folded workspace still shows how many terminals it has and the most pressing status among them.
+**Workspaces.** The list gathers your terminals by the folder they started in, so each project is a workspace of its own, named after its folder. Press `enter`, `→` or `←` on a workspace to fold it away, and `n` to open another terminal there. A folded workspace still shows how many terminals it has and the most pressing status among them. The desktop app's Terminal section has the same list: click **New workspace** and type a folder or pick one, click a workspace to fold it, and hover it to open another terminal there, its files or its changes.
 
 Every terminal diptych-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
 
