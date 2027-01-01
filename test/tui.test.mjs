@@ -30,6 +30,9 @@ test('Commands are parsed', () => {
   assert.deepEqual(parseCommand('/login'), { kind: 'login', name: undefined });
   assert.deepEqual(parseCommand('/logout chatgpt'), { kind: 'logout', name: 'chatgpt' });
   assert.equal(parseCommand('/login chatgpt now').kind, 'error');
+  assert.deepEqual(parseCommand('/accounts'), { kind: 'accounts', name: undefined });
+  assert.deepEqual(parseCommand('/Account ChatGPT'), { kind: 'accounts', name: 'chatgpt' });
+  assert.equal(parseCommand('/accounts chatgpt work').kind, 'error');
   assert.deepEqual(parseCommand('/effort high'), { kind: 'effort', value: 'high' });
   assert.deepEqual(parseCommand('/key openai'), { kind: 'key', name: 'openai' });
   assert.deepEqual(parseCommand('/key Anfractus.Claude'), { kind: 'key', name: 'anfractus.claude' });

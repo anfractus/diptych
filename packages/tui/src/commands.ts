@@ -9,6 +9,7 @@ export type Command =
   | { kind: 'key'; name: string }
   | { kind: 'login'; name?: string }
   | { kind: 'logout'; name?: string }
+  | { kind: 'accounts'; name?: string }
   | { kind: 'extensions'; action: 'list' }
   | { kind: 'extensions'; action: 'add'; path: string }
   | { kind: 'extensions'; action: 'remove'; name: string }
@@ -39,8 +40,9 @@ export const COMMAND_HELP: [string, string][] = [
   ['/extensions remove <name>', 'remove an extension'],
   ['/download [name] <model>', 'download a model, e.g. /download qwen3.5:4b'],
   ['/key <name>', 'set an API key, e.g. /key claude'],
-  ['/login <name>', 'sign in, e.g. /login chatgpt'],
-  ['/logout <name>', 'sign out'],
+  ['/login <name>', 'sign in, e.g. /login chatgpt; signed in, adds another account'],
+  ['/logout <name>', 'sign out of the account in use'],
+  ['/accounts [name]', 'your accounts: switch, add another or sign out'],
   ['/think [on|off]', 'toggle thinking mode (ctrl+t)'],
   ['/effort low|high|max', 'thinking effort'],
   ['/system <text>', 'set a system prompt (leave empty to clear)'],
@@ -96,6 +98,10 @@ export function parseCommand(raw: string): Command | undefined {
     case 'logout':
       if (rest.length <= 1) return { kind: cmd, name: arg || undefined };
       return { kind: 'error', message: `Usage: /${cmd} <name>, e.g. /${cmd} chatgpt` };
+    case 'accounts':
+    case 'account':
+      if (rest.length <= 1) return { kind: 'accounts', name: arg || undefined };
+      return { kind: 'error', message: 'Usage: /accounts [name], e.g. /accounts chatgpt' };
     case 'extensions':
     case 'extension':
     case 'ext': {

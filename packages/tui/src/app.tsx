@@ -12,6 +12,7 @@ import {
   formatCost,
   providerLook,
   shortName,
+  type AccountEntry,
   type Catalog,
   type CatalogEntry,
   type Chat,
@@ -40,7 +41,7 @@ import { parentPath, relativePath } from '@diptych/client/files/tree.js';
 import { CHANGE_MARK, CHANGE_WORD, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'attachments' | 'confirm' | 'login' | 'terminal' | 'files';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'attachments' | 'accounts' | 'confirm' | 'login' | 'terminal' | 'files';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
 type SideItem = {
@@ -261,6 +262,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const [picker, setPicker] = useState<{ loading: boolean; items: PickerItem[]; index: number }>({ loading: false, items: [], index: 0 });
   const [loginUrl, setLoginUrl] = useState<string>();
   const [loginExt, setLoginExt] = useState<ExtensionInfo>();
+  /** Signing in to another account, not the one in use. */
+  const [loginAdding, setLoginAdding] = useState(false);
+  /** The accounts panel: whose accounts, the row selected, and the account asked to sign out of. */
+  const [accountsPanel, setAccountsPanel] = useState<{ id: string; index: number; removing?: string }>();
   const loginActiveRef = useRef(false);
   const loginWaiterRef = useRef<((r: Events['login.finished']) => void) | undefined>(undefined);
   const noticeTimer = useRef<NodeJS.Timeout | undefined>(undefined);
@@ -530,7 +535,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   /** Chats move to another extension that is ready when the one in use stops being. */
   const moveOff = useCallback(
     async (id: string) => {
-      if (settings.provider !== id) return;
+      // Another of its accounts may be in use now.
+      if (settings.provider !== id || extRef.current.find((e) => e.id === id)?.status.configured) return;
       const other = extRef.current.find((e) => e.id !== id && e.status.configured);
       if (!other) return;
       const models = await link.call('models.list', { extension: other.id }).catch(() => []);
@@ -556,16 +562,20 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   };
 
   // The service waits for the browser to come back; this window only opens the page.
+  // For an extension that takes several accounts: signed in already, it adds another one; `account` signs in to that one again.
   const doLogin = useCallback(
-    async (ext: ExtensionInfo) => {
+    async (ext: ExtensionInfo, opts: { add?: boolean; account?: string } = {}) => {
       if (loginActiveRef.current) return;
+      const many = ext.auth.type === 'signin' && ext.auth.multipleAccounts === true;
+      const add = many && opts.account === undefined && (opts.add ?? ext.status.configured);
       loginActiveRef.current = true;
       setLoginExt(ext);
+      setLoginAdding(add);
       setLoginUrl(undefined);
       setMode('login');
       const finished = new Promise<Events['login.finished']>((resolve) => (loginWaiterRef.current = resolve));
       try {
-        const { url } = await link.call('login.start', { extension: ext.id });
+        const { url } = await link.call('login.start', { extension: ext.id, ...(opts.account ? { account: opts.account } : {}), ...(add ? { add: true } : {}) });
         setLoginUrl(url);
         open(url).catch(() => undefined);
         const r = await finished;
@@ -585,19 +595,25 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     [flash, link, switchTo],
   );
 
+  // Signs out of the account in use, or of `account`; another of the extension's accounts may take its place.
   const doLogout = useCallback(
-    async (ext: ExtensionInfo) => {
-      if (!ext.status.configured && !ext.status.account) {
+    async (ext: ExtensionInfo, account?: string) => {
+      if (account === undefined && !ext.status.configured && !ext.status.account) {
         flash(`You are not signed in to ${ext.name}.`);
         return;
       }
+      const target = account === undefined ? undefined : ext.accounts?.find((a) => a.id === account);
+      const who = account === undefined ? ext.status.account : target?.account;
+      const wasInUse = account === undefined || target?.active === true;
       try {
-        const { revoked } = await link.call('logout', { extension: ext.id });
+        const { revoked } = await link.call('logout', { extension: ext.id, ...(account === undefined ? {} : { account }) });
         await moveOff(ext.id);
+        const now = extRef.current.find((e) => e.id === ext.id);
+        const next = wasInUse && now?.accounts?.length && now.status.configured && now.status.account ? ` ${ext.name} now uses ${now.status.account}.` : '';
         flash(
-          revoked
-            ? `Disconnected from ${ext.name}.`
-            : `You are signed out on this computer, but ${ext.name} did not confirm it. You can also disconnect Diptych in your ${ext.name} account settings.`,
+          (revoked
+            ? `Disconnected ${who ? `${who} from ` : 'from '}${ext.name}.`
+            : `You are signed out on this computer, but ${ext.name} did not confirm it. You can also disconnect Diptych in your ${ext.name} account settings.`) + next,
           revoked ? 'ok' : 'error',
           10000,
         );
@@ -606,6 +622,19 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }
     },
     [flash, link, moveOff],
+  );
+
+  /** Puts another of an extension's accounts in use; replies are written with it from the next one. */
+  const switchAccount = useCallback(
+    async (ext: ExtensionInfo, account: AccountEntry) => {
+      try {
+        await link.call('accounts.use', { extension: ext.id, account: account.id });
+        flash(`${ext.name} now uses ${account.account ?? 'that account'}.`, 'ok');
+      } catch (err) {
+        flash((err as Error).message, 'error', 10000);
+      }
+    },
+    [flash, link],
   );
 
   const addExtension = useCallback(
@@ -855,6 +884,13 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         case 'logout': {
           const ext = signInExtension(cmd.name, 'logout');
           return void (ext && doLogout(ext));
+        }
+        case 'accounts': {
+          const ext = signInExtension(cmd.name, 'accounts');
+          if (!ext) return;
+          if (ext.auth.type !== 'signin' || !ext.auth.multipleAccounts) return flash(`${ext.name} takes one account. Sign in with /login ${shortName(ext.id)}.`, 'error');
+          setAccountsPanel({ id: ext.id, index: Math.max(0, ext.accounts?.findIndex((a) => a.active) ?? 0) });
+          return setMode('accounts');
         }
         case 'extensions':
           if (cmd.action === 'add') return void addFromCommand(cmd.path);
@@ -1121,6 +1157,30 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }
       return;
     }
+    if (mode === 'accounts') {
+      const ext = extRef.current.find((e) => e.id === accountsPanel?.id);
+      if (!ext || !accountsPanel) return setMode('input');
+      const list = ext.accounts ?? [];
+      // The accounts, then a row to add one.
+      const index = Math.min(accountsPanel.index, list.length);
+      const row = list[index];
+      if (key.escape && accountsPanel.removing) return setAccountsPanel({ ...accountsPanel, removing: undefined });
+      if (key.escape || inp === 'q') return setMode('input');
+      if (key.upArrow) return setAccountsPanel({ id: ext.id, index: Math.max(0, index - 1) });
+      if (key.downArrow) return setAccountsPanel({ id: ext.id, index: Math.min(list.length, index + 1) });
+      if (key.return) {
+        if (!row) return void doLogin(ext, { add: list.length > 0 });
+        if (!row.configured) return void doLogin(ext, { account: row.id });
+        if (!row.active) return void switchAccount(ext, row);
+        return flash(`${ext.name} uses ${row.account ?? 'this account'} already.`);
+      }
+      if ((inp === 'x' || key.delete) && row) {
+        if (accountsPanel.removing !== row.id) return setAccountsPanel({ ...accountsPanel, removing: row.id });
+        setAccountsPanel({ id: ext.id, index: Math.max(0, index - 1) });
+        return void doLogout(ext, row.id);
+      }
+      return;
+    }
     if (mode === 'library') {
       if (!libraryExt) setMode('extensions');
       return;
@@ -1256,7 +1316,9 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const curExt = extensions.find((e) => e.id === settings.provider);
   const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
   const configured = Boolean(curExt?.status.configured && settings.model);
-  const modelName = look ? `${look.name}${settings.model ? ` · ${settings.model}` : ''}` : 'No model';
+  // With several accounts, which one replies are written with.
+  const inUse = (curExt?.accounts?.length ?? 0) > 1 && curExt?.status.account ? ` (${curExt.status.account})` : '';
+  const modelName = look ? `${look.name}${inUse}${settings.model ? ` · ${settings.model}` : ''}` : 'No model';
   const chatCost = current.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
   const hasCost = current.messages.some((m) => m.costUsd !== undefined);
 
@@ -1327,7 +1389,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       }
       const from = ext.local ? chalk.gray(' · from a folder, not reviewed') : '';
       if (ext.update) return chalk.yellow(`${ext.update} is out · enter updates`) + from;
-      if (ext.status.configured) return chalk.green(ext.downloads ? 'enter opens models' : 'ready') + from;
+      const accounts = (ext.accounts?.length ?? 0) > 1 ? chalk.gray(` · ${ext.accounts!.length} accounts, /accounts`) : '';
+      if (ext.status.configured) return chalk.green(ext.downloads ? 'enter opens models' : 'ready') + accounts + from;
       const how = ext.auth.type === 'apiKey' ? 'enter adds your key' : ext.auth.type === 'signin' ? 'enter signs in' : (ext.status.detail ?? 'not ready');
       return chalk.yellow(`not set up · ${how}`) + from;
     };
@@ -1394,6 +1457,29 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     });
     panel = <Text>{[chalk.bold.cyan('Pending attachments'), ...(list.length ? list : ['No attachments. Use /attach <path>.']), chalk.gray('↑↓ select · x remove · esc back')].slice(0, chatInnerH).map((l) => truncate(l, innerW)).join('\n')}</Text>;
   }
+  else if (mode === 'accounts' && accountsPanel) {
+    const ext = extensions.find((e) => e.id === accountsPanel.id);
+    const list = ext?.accounts ?? [];
+    const index = Math.min(accountsPanel.index, list.length);
+    const rows = list.map((a, i) => {
+      const mark = a.active ? chalk.green('●') : a.configured ? chalk.gray('○') : chalk.yellow('!');
+      const state =
+        accountsPanel.removing === a.id
+          ? chalk.red('press x again to sign out of it')
+          : !a.configured
+            ? chalk.yellow(`${a.detail ?? 'not ready'} · enter signs in again`)
+            : a.active
+              ? chalk.green('in use')
+              : chalk.gray('enter uses it');
+      const line = `${mark} ${chalk.bold(a.account ?? 'An account')}  ${state}`;
+      return i === index ? `${chalk.cyan('›')} ${line}` : `  ${line}`;
+    });
+    const more = `${chalk.cyan('+')} ${list.length ? 'Add another account' : 'Sign in'}  ${chalk.gray('enter opens the browser')}`;
+    rows.push(index === list.length ? `${chalk.cyan('›')} ${more}` : `  ${more}`);
+    const head = chalk.bold.cyan(`${ext?.name ?? ''} accounts`) + chalk.gray('  · replies are written with the one in use');
+    const foot = chalk.gray('↑↓ select · enter uses it or signs in · x twice signs out · esc back');
+    panel = <Text>{[head, '', ...rows, '', foot].slice(0, chatInnerH).map((l) => truncate(l, innerW)).join('\n')}</Text>;
+  }
   else if (mode === 'library' && libraryExt) {
     panel = (
       <ModelLibrary
@@ -1436,7 +1522,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     panel = (
       <Box flexDirection="column">
         <Text bold>{loginExt?.auth.type === 'signin' ? loginExt.auth.label : 'Sign in'}</Text>
-        <Text color="gray">{wrapLines('Finish signing in on the browser page that opened. Press Esc to cancel.', innerW).join('\n')}</Text>
+        <Text color="gray">{wrapLines(loginAdding ? 'Sign in to another account on the browser page that opened: choose it there. Press Esc to cancel.' : 'Finish signing in on the browser page that opened. Press Esc to cancel.', innerW).join('\n')}</Text>
         <Text> </Text>
         {loginUrl ? (
           <Text>{wrapLines(chalk.gray('If your browser did not open, copy this address into it:\n') + chalk.blue(loginUrl), innerW).slice(0, chatInnerH - 4).join('\n')}</Text>
