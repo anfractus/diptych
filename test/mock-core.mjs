@@ -170,12 +170,18 @@ function files(req, reply, fail) {
   if (req.method === 'file.list') {
     const at = resolvePath(p.path);
     try {
-      // An entry removed between the listing and its lstat (other tests share the
-      // temp folder) is left out, as it would be had it gone a moment sooner.
+      // An entry that cannot be looked at is left out, as diptych-core does: one
+      // removed between the listing and its lstat (other tests share the temp
+      // folder), or one this user may not read.
       const entries = fs.readdirSync(at, { withFileTypes: true }).flatMap((d) => {
         const kind = d.isSymbolicLink() ? 'link' : d.isDirectory() ? 'folder' : d.isFile() ? 'file' : 'other';
-        const st = fs.lstatSync(path.join(at, d.name), { throwIfNoEntry: false });
-        return st ? [{ name: d.name, kind, size: st.size, modified: Math.floor(st.mtimeMs) }] : [];
+        let st;
+        try {
+          st = fs.lstatSync(path.join(at, d.name));
+        } catch {
+          return [];
+        }
+        return [{ name: d.name, kind, size: st.size, modified: Math.floor(st.mtimeMs) }];
       });
       return reply({ path: at, entries });
     } catch (err) {
