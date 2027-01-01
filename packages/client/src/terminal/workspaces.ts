@@ -113,3 +113,16 @@ export function agentsOf<T extends TerminalInfo>(workspaces: readonly Workspace<
   }
   return out.sort((a, b) => ATTENTION[b.status.state] - ATTENTION[a.status.state] || b.status.since - a.status.since);
 }
+
+/** The agents by where they stand, the states that need the user first; a state with no agent is left out. */
+export function agentsByState<T extends TerminalInfo>(agents: readonly Agent<T>[]): { state: ProgramState; agents: Agent<T>[] }[] {
+  const by = new Map<ProgramState, Agent<T>[]>();
+  for (const a of agents) {
+    const list = by.get(a.status.state);
+    if (list) list.push(a);
+    else by.set(a.status.state, [a]);
+  }
+  return [...by]
+    .sort(([a], [b]) => ATTENTION[b] - ATTENTION[a])
+    .map(([state, list]) => ({ state, agents: list.sort((x, y) => y.status.since - x.status.since) }));
+}

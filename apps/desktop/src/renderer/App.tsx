@@ -19,7 +19,7 @@ import { BackIcon, ExtensionsIcon, ForwardIcon, GearIcon, HomeIcon, Logo, MoonIc
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { SearchPalette } from './SearchPalette.js';
 import { loadLayouts, saveLayouts, spaceId, withLayout } from './layouts.js';
-import { doneSince, loadSeen, saveSeen, withSeen } from './seen.js';
+import { doneSince, loadSeen, loadUnread, saveSeen, saveUnread, unreadAfter, withSeen, withUnread, type Unread } from './seen.js';
 import { mod, Sidebar, type CoreSetup } from './Sidebar.js';
 import { termKey } from './TerminalList.js';
 import { TerminalView } from './TerminalView.js';
@@ -93,10 +93,13 @@ export function App() {
   const [groups, setGroups] = useState<TermGroup[]>([]);
   // A finished program stays done until its terminal has been on screen; the lists show `listed`.
   const [seen, setSeen] = useState(loadSeen);
-  const listed = useMemo(() => withSeen(groups, seen), [groups, seen]);
+  // An idle agent marked unread shows as done again, until the user looks at it.
+  const [unread, setUnread] = useState<Unread>(loadUnread);
+  const listed = useMemo(() => withUnread(withSeen(groups, seen), unread), [groups, seen, unread]);
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
   useEffect(() => saveSeen(seen, groupsRef.current), [seen]);
+  useEffect(() => saveUnread(unread, groupsRef.current), [unread]);
   const [focused, setFocused] = useState(() => document.hasFocus());
   useEffect(() => {
     const on = () => setFocused(true);
@@ -626,6 +629,20 @@ export function App() {
     });
   }, [seenKey]);
 
+  // A terminal marked unread is read once it is on screen again after being away.
+  const shownKeys = focused && layout ? leaves(layout.root).map((l) => termKey(l.ref)) : [];
+  const shownKeysText = shownKeys.join(' ');
+  const shownKeysRef = useRef(shownKeys);
+  shownKeysRef.current = shownKeys;
+  useEffect(() => {
+    const shown = new Set(shownKeys);
+    setUnread((cur) => unreadAfter(cur, shown));
+  }, [shownKeysText]);
+  const markUnread = (ref: TermRef) => {
+    const key = termKey(ref);
+    setUnread((cur) => new Map(cur).set(key, { at: Date.now(), away: !shownKeysRef.current.includes(key) }));
+  };
+
   /** A new terminal in the space's folder, in a new pane beside or below one. */
   const splitPane = async (way: SplitWay, paneId: string) => {
     if (!shownTerm || !layout) return;
@@ -868,6 +885,7 @@ export function App() {
             onPickFolder={pickFolder}
             onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
             onOpenSpace={openSpace}
+            onMarkUnread={markUnread}
             onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
           />
         ) : null}

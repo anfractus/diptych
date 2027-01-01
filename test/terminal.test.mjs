@@ -21,7 +21,8 @@ import {
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
 import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/client/dist/terminal/activity.js';
-import { agentName, agentsOf, folderKey, workspacesOf } from '../packages/client/dist/terminal/workspaces.js';
+import { agentName, agentsByState, agentsOf, folderKey, workspacesOf } from '../packages/client/dist/terminal/workspaces.js';
+import * as folders from '../packages/client/dist/terminal/folders.js';
 import { CoreLink, listMachines, termKey } from '../packages/client/dist/terminal/link.js';
 import * as panes from '../packages/client/dist/terminal/panes.js';
 
@@ -143,6 +144,87 @@ test('Panes split, take the keys, share their room and close', () => {
   assert.equal(bad({ kind: 'split', id: 's1', dir: 'sideways', ratio: 0.5, a: { kind: 'pane', id: 'p1', ref: { id: '1' } }, b: { kind: 'pane', id: 'p2', ref: { id: '2' } } }), undefined);
   assert.equal(bad({ kind: 'split', id: 's1', dir: 'row', ratio: 7, a: { kind: 'pane', id: 'p1', ref: { id: '1' } }, b: { kind: 'pane', id: 'p2', ref: { id: '2' } } }).root.ratio, 0.95);
   for (const v of [null, 'x', 3, [], {}, { root: null }]) assert.equal(readLayout(v), undefined);
+});
+
+test('Spaces go into folders, which fold, and agents are grouped by where they stand', () => {
+  const { addFolder, renameFolder, removeFolder, setFolderOpen, moveSpace, folderOf, arrangeSpaces, readFolders, folderName } = folders;
+  const term = (id, cwd, state, since = 1) => ({ id, cwd, argv: ['sh'], labels: {}, cols: 80, rows: 24, attached: 0, created_at: 0, status: 'running', program_status: state ? [{ id: 'a', state, since }] : [] });
+  const ws = workspacesOf([term('1', '/p/web', 'working'), term('2', '/p/api', 'blocked'), term('3', '/p/docs'), term('4', '/p/cli', 'done')]);
+  const key = (name) => ws.find((w) => w.name === name).key;
+
+  // Nothing in folders: the spaces as they are.
+  assert.deepEqual(arrangeSpaces(ws, [], '').map((r) => r.space.name), ws.map((w) => w.name));
+
+  let { list, id: work } = addFolder([], '', '  Client\twork  ');
+  assert.equal(list[0].name, 'Client work', 'one line, trimmed');
+  assert.equal(addFolder(list, '', '   ').list, list, 'no name, no folder');
+  ({ list } = addFolder(list, 'vps', 'Servers'));
+  list = moveSpace(list, '', key('api'), work);
+  list = moveSpace(list, '', key('web'), work);
+  assert.equal(moveSpace(list, '', key('web'), work), list, 'already there');
+  assert.equal(moveSpace(list, '', key('docs'), 'fnone'), list, 'no such folder');
+  assert.equal(moveSpace(list, '', key('docs'), list[1].id), list, "another machine's folder");
+
+  // The folder first, with its spaces in their own order, then the rest; it carries its most pressing state.
+  let rows = arrangeSpaces(ws, list, '');
+  assert.deepEqual(rows.map((r) => (r.kind === 'folder' ? `[${r.folder.name}]` : r.space.name)), ['[Client work]', 'web', 'api', 'docs', 'cli']);
+  assert.equal(rows[0].state, 'blocked');
+  assert.equal(rows[1].folder, work);
+  assert.equal(folderOf(list, '', key('api')).id, work);
+  assert.equal(folderOf(list, 'vps', key('api')), undefined);
+  // The other machine's folder is its own, and empty.
+  assert.deepEqual(arrangeSpaces([], list, 'vps').map((r) => r.kind), ['folder']);
+
+  // Folded, the folder hides its spaces but still has them.
+  list = setFolderOpen(list, work, false);
+  rows = arrangeSpaces(ws, list, '');
+  assert.deepEqual(rows.map((r) => (r.kind === 'folder' ? `[${r.folder.spaces.length}]` : r.space.name)), ['[2]', 'docs', 'cli']);
+  assert.equal(setFolderOpen(list, work, false), list);
+
+  // A space moves from one folder to another, or out of them all.
+  let other;
+  ({ list, id: other } = addFolder(list, '', 'Lab'));
+  list = moveSpace(list, '', key('api'), other);
+  assert.equal(folderOf(list, '', key('api')).id, other);
+  assert.deepEqual(list.find((f) => f.id === work).spaces, [key('web')]);
+  list = moveSpace(list, '', key('api'));
+  assert.equal(folderOf(list, '', key('api')), undefined);
+
+  // A space that closed keeps its place, and is back in its folder when it opens again.
+  rows = arrangeSpaces(ws.filter((w) => w.name !== 'web'), setFolderOpen(list, work, true), '');
+  assert.equal(rows[0].spaces.length, 0);
+  assert.deepEqual(list.find((f) => f.id === work).spaces, [key('web')]);
+
+  list = renameFolder(list, other, 'Experiments');
+  assert.equal(list.find((f) => f.id === other).name, 'Experiments');
+  assert.equal(renameFolder(list, other, ''), list);
+  list = removeFolder(list, work);
+  assert.equal(arrangeSpaces(ws, list, '').filter((r) => r.kind === 'space' && !r.folder).length, 4, "its spaces are on their own again");
+
+  // What was kept is checked.
+  assert.deepEqual(readFolders(JSON.parse(JSON.stringify(list))), list);
+  const kept = readFolders([
+    { id: 'f1', machine: '', name: 'A', open: false, spaces: ['x', 'x', 'y'] },
+    { id: 'f2', machine: '', name: 'B', spaces: ['y', 'z'] },
+    { id: 'f1', machine: '', name: 'again', spaces: [] },
+    { id: 'bad id', machine: '', name: 'C', spaces: [] },
+    { id: 'f3', machine: '-x', name: 'D', spaces: [] },
+    { id: 'f4', machine: '', name: '\u0007', spaces: [] },
+    null,
+  ]);
+  assert.deepEqual(kept, [
+    { id: 'f1', machine: '', name: 'A', open: false, spaces: ['x', 'y'] },
+    { id: 'f2', machine: '', name: 'B', open: true, spaces: ['z'] },
+  ]);
+  for (const v of [null, 'x', {}, 3]) assert.deepEqual(readFolders(v), []);
+  assert.equal(folderName('a\u202eb'), 'a b');
+  assert.equal([...folderName('x'.repeat(500))].length, folders.FOLDER_NAME_MAX);
+
+  // Agents by state: the ones that need the user first, the newest first within a state.
+  const agents = agentsOf(workspacesOf([term('1', '/a', 'working', 5), term('2', '/b', 'idle', 9), term('3', '/c', 'blocked', 1), term('4', '/d', 'working', 7), term('5', '/e', 'error', 2)]));
+  const groups = agentsByState(agents);
+  assert.deepEqual(groups.map((g) => g.state), ['blocked', 'error', 'working', 'idle']);
+  assert.deepEqual(groups[2].agents.map((a) => a.terminal.id), ['4', '1']);
 });
 
 test('Frames are read across chunk boundaries', () => {

@@ -40,6 +40,8 @@ interface Props {
   onOpenTerm: (ref: TermRef) => void;
   /** A space: the terminal of it last on screen, else its first. */
   onOpenSpace: (machine: string | undefined, space: Workspace<Term>) => void;
+  /** An idle agent shows as done again, until its terminal is looked at. */
+  onMarkUnread: (ref: TermRef) => void;
   /** `where`: a folder; the machine's home folder when left out. */
   onOpenFiles: (kind: FilesKind, machine: string | undefined, where?: string) => void;
 }
@@ -169,6 +171,7 @@ export function Sidebar(p: Props) {
               onPickFolder={p.onPickFolder}
               onOpenTerm={p.onOpenTerm}
               onOpenSpace={p.onOpenSpace}
+              onMarkUnread={p.onMarkUnread}
               onOpenFiles={p.onOpenFiles}
             />
           )

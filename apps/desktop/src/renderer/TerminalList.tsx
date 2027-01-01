@@ -1,14 +1,17 @@
 // The spaces on every machine: the terminals gathered by the folder they started
-// in, each space one row with its git branch. Its terminals are tabs above the
-// terminal on screen. Then the programs that report how they are doing.
-import { useEffect, useMemo, useRef, useState } from 'react';
+// in, each space one row with its git branch, in the folders the user keeps them
+// in. Its terminals are tabs above the terminal on screen. Then the programs that
+// report how they are doing, by where they stand.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { WAITING_MARK, activityOf, cleanText, describeActivity } from '@diptych/client/terminal/activity.js';
-import type { ProgramStatus } from '@diptych/client/terminal/core.js';
+import type { ProgramState, ProgramStatus } from '@diptych/client/terminal/core.js';
+import { FOLDER_NAME_MAX, addFolder, arrangeSpaces, folderOf, moveSpace, removeFolder, renameFolder, setFolderOpen, type SpaceFolder } from '@diptych/client/terminal/folders.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
-import { HOME_WORKSPACE, agentsOf, workspacesOf, type Agent, type Workspace } from '@diptych/client/terminal/workspaces.js';
+import { HOME_WORKSPACE, agentsByState, agentsOf, workspacesOf, type Agent, type Workspace } from '@diptych/client/terminal/workspaces.js';
 import type { FilesKind, SpaceBranch, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { BranchIcon, ChangesIcon, CheckIcon, FolderIcon, PlusIcon } from './icons.js';
+import { ChangesIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, FolderIcon, GroupIcon, HomeIcon, NewFolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons.js';
+import { useAgentsLook, useSpaceFolders } from './spaceFolders.js';
 
 /** A terminal's state as a colored dot, like a project's color. */
 export function TermDot({ t }: { t: Term }) {
@@ -54,6 +57,13 @@ const AGENT_ART: [RegExp, string][] = [
   [/\bgemini\b/i, './providers/gemini.png'],
 ];
 
+/** One of six colors a name always gets. */
+function hueOf(text: string): number {
+  let hash = 0;
+  for (const ch of text) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  return hash % 6;
+}
+
 /**
  * The mark of the program that reports: its own when the app has it, or else the
  * first letter of its name on a tile, in a color that name always gets.
@@ -68,35 +78,11 @@ function AgentMark({ name }: { name: string }) {
       </span>
     );
   }
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
   return (
-    <span className={`agent-mark hue-${hash % 6}`} aria-hidden="true">
+    <span className={`agent-mark hue-${hueOf(name)}`} aria-hidden="true">
       {letter}
     </span>
   );
-}
-
-/** Where an agent stands, at the end of its row. */
-function AgentState({ s }: { s: ProgramStatus }) {
-  if (s.state === 'working') return <span className="agent-spin" aria-hidden="true" />;
-  if (s.state === 'blocked') return <span className="agent-badge needs">Needs you</span>;
-  if (s.state === 'error') return <span className="agent-badge failed">Failed</span>;
-  if (s.state === 'done') return <CheckIcon size={13} className="agent-done" />;
-  return <span className="agent-ring" aria-hidden="true" />;
-}
-
-/** The agents by workspace, in the order they came: the workspace with the most pressing one first. */
-function agentsByWorkspace(agents: Agent<Term>[]): { key: string; name: string; agents: Agent<Term>[] }[] {
-  const out = new Map<string, { key: string; name: string; agents: Agent<Term>[] }>();
-  for (const a of agents) {
-    const machine = a.terminal.machine;
-    const key = `${machine ?? ''}\u0000${a.workspace}`;
-    let w = out.get(key);
-    if (!w) out.set(key, (w = { key, name: machine ? `${a.workspaceName} on ${machine}` : a.workspaceName, agents: [] }));
-    w.agents.push(a);
-  }
-  return [...out.values()];
 }
 
 type Tree = { group: TermGroup; workspaces: Workspace<Term>[] }[];
@@ -177,6 +163,8 @@ interface Props {
   onOpenTerm: (ref: TermRef) => void;
   /** A space: the terminal of it last on screen, else its first. */
   onOpenSpace: (machine: string | undefined, space: Workspace<Term>) => void;
+  /** An idle agent shows as done again, until its terminal is looked at. */
+  onMarkUnread: (ref: TermRef) => void;
   /** `where`: a folder; the machine's home folder when left out. */
   onOpenFiles: (kind: FilesKind, machine: string | undefined, where?: string) => void;
 }
@@ -242,48 +230,238 @@ function NewWorkspace({ machine, onDone, onNewTerm, onPickFolder }: { machine: s
   );
 }
 
+/** What an agent group is called, by the state of its agents. */
+const STATE_LABEL: Record<ProgramState, string> = { blocked: 'Needs you', error: 'Failed', done: 'Done', working: 'Working', idle: 'Idle' };
+
+/** Where an agent stands, at the end of its row. */
+function AgentState({ s }: { s: ProgramStatus }) {
+  if (s.state === 'working') return <span className="agent-spin" aria-hidden="true" />;
+  if (s.state === 'blocked') return <span className="agent-pill needs" title="Needs you">!</span>;
+  if (s.state === 'error') return <span className="agent-pill failed" title="Failed">!</span>;
+  if (s.state === 'done') return <span className="agent-dot" title="Done" />;
+  return <span className="agent-ring" aria-hidden="true" />;
+}
+
+/** The agents by workspace, in the order they came: the workspace with the most pressing one first. */
+function agentsByWorkspace(agents: Agent<Term>[]): { key: string; name: string; agents: Agent<Term>[] }[] {
+  const out = new Map<string, { key: string; name: string; agents: Agent<Term>[] }>();
+  for (const a of agents) {
+    const machine = a.terminal.machine;
+    const key = `${machine ?? ''}\u0000${a.workspace}`;
+    let w = out.get(key);
+    if (!w) out.set(key, (w = { key, name: machine ? `${a.workspaceName} on ${machine}` : a.workspaceName, agents: [] }));
+    w.agents.push(a);
+  }
+  return [...out.values()];
+}
+
+/** A space's tile: the first letter of its name in a color it always gets, and how many agents it has. */
+function SpaceTile({ w, agents }: { w: Workspace<Term>; agents: number }) {
+  const home = w.key === HOME_WORKSPACE;
+  const last = cleanText(w.name).split('/').pop() ?? '';
+  const letter = [...last.trim()][0]?.toLocaleUpperCase() ?? '?';
+  return (
+    <span className={`ws-tile ${home ? 'home' : `hue-${hueOf(w.key)}`}`} aria-hidden="true">
+      {home ? <HomeIcon size={12} /> : letter}
+      {agents > 0 ? <span className={`ws-badge state-${w.state ?? 'idle'}`}>{agents}</span> : null}
+    </span>
+  );
+}
+
+/** A folder's name, typed where the folder is: Enter or leaving the field keeps it, Esc does not. */
+function FolderName({ initial, onDone }: { initial: string; onDone: (name: string | null) => void }) {
+  const [name, setName] = useState(initial);
+  const done = useRef(false);
+  const finish = (value: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(value?.trim() ? value : null);
+  };
+  return (
+    <form
+      className="folder-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        finish(name);
+      }}
+    >
+      <FolderIcon size={15} />
+      <input
+        className="field"
+        autoFocus
+        value={name}
+        maxLength={FOLDER_NAME_MAX * 2}
+        spellCheck={false}
+        placeholder="Folder name"
+        aria-label="Folder name"
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => finish(name)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          finish(null);
+        }}
+      />
+    </form>
+  );
+}
+
+/** A menu where the list was right-clicked, kept inside the window. */
+function SideMenu({ x, y, label, children }: { x: number; y: number; label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    setAt({ left: Math.max(4, Math.min(x, window.innerWidth - r.width - 4)), top: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) });
+  }, [x, y]);
+  return (
+    <div ref={ref} className="pane-menu side-menu" role="menu" aria-label={label} style={at}>
+      {children}
+    </div>
+  );
+}
+
+/** What was right-clicked. */
+type MenuFor = { kind: 'space'; group: TermGroup; space: Workspace<Term>; folder?: string } | { kind: 'folder'; group: TermGroup; folder: SpaceFolder };
+type MenuAt = { x: number; y: number } & MenuFor;
+
+/** The folder being named: a new one on a machine ('' for this computer), maybe to put a space in, or one being renamed. */
+type Naming = { machine: string; id?: string; with?: string };
+
+/** The space being dragged, to a folder or out of one. */
+type Dragging = { machine: string; key: string; from?: string };
+
 export function TerminalList(p: Props) {
   const many = p.groups.some((g) => g.machine);
   const tree = useMemo(() => p.groups.map((g) => ({ group: g, workspaces: workspacesOf(g.terminals, g.home) })), [p.groups]);
   const agents = useMemo(() => agentsOf(tree.flatMap((x) => x.workspaces)), [tree]);
-  const agentGroups = useMemo(() => agentsByWorkspace(agents), [agents]);
+  const agentCount = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const a of agents) {
+      const k = `${a.terminal.machine ?? ''}\u0000${a.workspace}`;
+      out.set(k, (out.get(k) ?? 0) + 1);
+    }
+    return out;
+  }, [agents]);
+  const [folders, setFolders] = useSpaceFolders();
+  const [look, setLook] = useAgentsLook();
   const branches = useBranches(tree);
   const now = useClock();
   const shownKey = p.shownTerm ? termKey(p.shownTerm) : undefined;
+  const [naming, setNaming] = useState<Naming | null>(null);
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const drag = useRef<Dragging | null>(null);
+  const [dropAt, setDropAt] = useState<string | null>(null);
 
-  /** A space's row: its state and name, and under them its branch, or else where it is. */
-  const spaceRow = (g: TermGroup, w: Workspace<Term>) => {
+  // The menu closes on a click elsewhere, Esc, or leaving the window.
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target instanceof Element && e.target.closest('.side-menu'))) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', close);
+    return () => {
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', close);
+    };
+  }, [menu]);
+
+  const openMenu = (e: ReactMouseEvent, at: MenuFor) => {
+    e.preventDefault();
+    setMenu({ ...at, x: e.clientX, y: e.clientY });
+  };
+
+  const nameDone = (name: string | null) => {
+    const n = naming;
+    setNaming(null);
+    if (!n || name === null) return;
+    if (n.id) {
+      setFolders(renameFolder(folders, n.id, name));
+      return;
+    }
+    const made = addFolder(folders, n.machine, name);
+    setFolders(made.id && n.with ? moveSpace(made.list, n.machine, n.with, made.id) : made.list);
+  };
+
+  const endDrag = () => {
+    drag.current = null;
+    setDropAt(null);
+  };
+  /** Where a dragged space can land: in a folder, or out of every folder with `to` undefined. */
+  const dropZone = (machine: string, to: string | undefined) => {
+    const here = `${machine}\u0000${to ?? ''}`;
+    return {
+      onDragOver: (e: DragEvent) => {
+        const d = drag.current;
+        if (!d || d.machine !== machine) return;
+        // This place answers for the space, so the list around it does not: a space
+        // let go where it already is stays there.
+        e.stopPropagation();
+        if (d.from === to) {
+          if (dropAt !== null) setDropAt(null);
+          return;
+        }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (dropAt !== here) setDropAt(here);
+      },
+      onDrop: (e: DragEvent) => {
+        const d = drag.current;
+        if (!d || d.machine !== machine) return;
+        e.stopPropagation();
+        if (d.from === to) return;
+        e.preventDefault();
+        setFolders(moveSpace(folders, machine, d.key, to));
+        endDrag();
+      },
+    };
+  };
+
+  /** A space's row: its tile, its name, and its branch. */
+  const spaceRow = (g: TermGroup, w: Workspace<Term>, folder?: string) => {
+    const machine = g.machine ?? '';
     const active = w.terminals.some((t) => termKey(t) === shownKey);
     const b = w.folder ? branches.get(branchKey(g.machine, w.folder)) : undefined;
-    const home = w.key === HOME_WORKSPACE;
     const count = w.terminals.length;
+    const n = agentCount.get(`${machine}\u0000${w.key}`) ?? 0;
+    const where = w.key === HOME_WORKSPACE ? 'Home folder' : w.folder ? cleanText(folderText(w.folder, g.home)) : '';
+    const tip = [where, `${count} terminal${count === 1 ? '' : 's'}${n ? `, ${n} agent${n === 1 ? '' : 's'}` : ''}`].filter(Boolean).join('\n');
     return (
-      <li key={`${g.machine ?? ''}:${w.key}`} className="ws-row">
+      <li key={`${machine}:${w.key}`} className={`ws-row${folder ? ' in-folder' : ''}`} {...dropZone(machine, folder)}>
         <button
           type="button"
           className={`item ws-item${active ? ' active' : ''}`}
+          data-terminals={count}
+          draggable
+          onDragStart={(e) => {
+            drag.current = { machine, key: w.key, ...(folder ? { from: folder } : {}) };
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('application/x-diptych-space', w.key);
+          }}
+          onDragEnd={endDrag}
           onClick={() => p.onOpenSpace(g.machine, w)}
-          title={w.folder ? cleanText(w.folder) : undefined}
+          onContextMenu={(e) => openMenu(e, { kind: 'space', group: g, space: w, ...(folder ? { folder } : {}) })}
+          title={tip}
         >
-          <span className="ws-line">
-            {w.state && w.state !== 'idle' ? <span className={`dot state-${w.state}`} /> : <span className="dot idle" />}
-            <span className="item-text">{cleanText(w.name)}</span>
-            <span className="item-note ws-count" title={`${count} terminal${count === 1 ? '' : 's'}`}>
-              {count}
+          <SpaceTile w={w} agents={n} />
+          <span className="item-text">{cleanText(w.name)}</span>
+          {b?.branch ? (
+            <span className="ws-meta">
+              <span className="ws-branch">{cleanText(b.branch)}</span>
+              {b.ahead ? <span className="ws-ahead" title={`${b.ahead} to push`}>↑{b.ahead}</span> : null}
+              {b.behind ? <span className="ws-behind" title={`${b.behind} to pull`}>↓{b.behind}</span> : null}
             </span>
-          </span>
-          <span className="ws-sub">
-            {b?.branch ? (
-              <>
-                <BranchIcon size={12} />
-                <span className="ws-branch">{cleanText(b.branch)}</span>
-                {b.ahead ? <span className="ws-ahead" title={`${b.ahead} to push`}>↑{b.ahead}</span> : null}
-                {b.behind ? <span className="ws-behind" title={`${b.behind} to pull`}>↓{b.behind}</span> : null}
-              </>
-            ) : (
-              <span className="ws-where">{home ? 'Home folder' : w.folder ? cleanText(folderText(w.folder, g.home)) : ''}</span>
-            )}
-          </span>
+          ) : null}
         </button>
         <span className="item-actions">
           <button type="button" onClick={() => void p.onNewTerm(g.machine, w.folder)} title="New terminal here" aria-label="New terminal here">
@@ -304,16 +482,152 @@ export function TerminalList(p: Props) {
     );
   };
 
+  /** A folder's row: its name, and when it is folded how many spaces it has and the most pressing state among them. */
+  const folderRow = (g: TermGroup, f: SpaceFolder, spaces: Workspace<Term>[], state: ProgramState | undefined) => {
+    const machine = g.machine ?? '';
+    if (naming?.id === f.id) {
+      return (
+        <li key={`f:${f.id}`} className="folder-row">
+          <FolderName initial={f.name} onDone={nameDone} />
+        </li>
+      );
+    }
+    const n = spaces.length;
+    const holdsShown = !f.open && spaces.some((w) => w.terminals.some((t) => termKey(t) === shownKey));
+    return (
+      <li key={`f:${f.id}`} className={`folder-row${dropAt === `${machine}\u0000${f.id}` ? ' drop' : ''}`} {...dropZone(machine, f.id)}>
+        <button
+          type="button"
+          className={`item folder-item${holdsShown ? ' active' : ''}`}
+          aria-expanded={f.open}
+          onClick={() => setFolders(setFolderOpen(folders, f.id, !f.open))}
+          onContextMenu={(e) => openMenu(e, { kind: 'folder', group: g, folder: f })}
+          title={`${n} space${n === 1 ? '' : 's'}`}
+        >
+          <FolderIcon size={15} />
+          <span className="item-text">{f.name}</span>
+          {f.open ? null : (
+            <span className="folder-sum">
+              {state && state !== 'idle' ? <span className={`dot state-${state}`} /> : null}
+              <span className="folder-count">{n}</span>
+            </span>
+          )}
+          {f.open ? <ChevronDownIcon size={13} className="folder-chev" /> : <ChevronRightIcon size={13} className="folder-chev" />}
+        </button>
+      </li>
+    );
+  };
+
   const form = (g: TermGroup) =>
     p.asking === (g.machine ?? '') ? <NewWorkspace machine={g.machine} onDone={() => p.onAsk(null)} onNewTerm={p.onNewTerm} onPickFolder={p.onPickFolder} /> : null;
+
+  /** An agent's row: its mark, where it is and what it is called, how long it has been so, and where it stands. */
+  const agentRow = (a: Agent<Term>, withSpace: boolean) => {
+    const t = a.terminal;
+    const key = termKey(t);
+    const name = cleanText(a.name);
+    const space = cleanText(t.machine ? `${a.workspaceName} on ${t.machine}` : a.workspaceName);
+    return (
+      <li key={`a:${key}`} className="agent-row">
+        <button
+          type="button"
+          className={`item agent-item${key === shownKey ? ' active' : ''}`}
+          data-state={a.status.state}
+          onClick={() => p.onOpenTerm(refOf(t))}
+          title={cleanText(describeActivity(a.status))}
+        >
+          <AgentMark name={cleanText(a.status.app ?? '') || name} />
+          <span className="item-text">
+            {withSpace ? (
+              <>
+                <span className="agent-space">{space}</span>
+                {name === space ? null : <span className="agent-task">{` · ${name}`}</span>}
+              </>
+            ) : (
+              name
+            )}
+          </span>
+          <span className="agent-since">{sinceText(a.status.since, now)}</span>
+          <AgentState s={a.status} />
+        </button>
+        {a.status.state === 'idle' ? <button type="button" className="agent-unread" onClick={() => p.onMarkUnread(refOf(t))} title="Mark unread" aria-label={`Mark ${name} unread`} /> : null}
+      </li>
+    );
+  };
+
+  const byState = useMemo(() => agentsByState(agents), [agents]);
+  const foldState = (s: ProgramState) => setLook({ ...look, folded: look.folded.includes(s) ? look.folded.filter((x) => x !== s) : [...look.folded, s] });
+
+  /** The menu's items: a space's shortcuts and where it is kept, or what a folder can do. */
+  const menuItems = (m: MenuAt) => {
+    const machine = m.group.machine ?? '';
+    const act = (run: () => void) => () => {
+      setMenu(null);
+      run();
+    };
+    if (m.kind === 'folder') {
+      return (
+        <>
+          <button type="button" role="menuitem" onClick={act(() => setNaming({ machine, id: m.folder.id }))}>
+            <PencilIcon size={14} /> Rename
+          </button>
+          <button type="button" role="menuitem" onClick={act(() => setNaming({ machine }))}>
+            <NewFolderIcon size={14} /> New folder
+          </button>
+          <hr />
+          <button type="button" role="menuitem" onClick={act(() => setFolders(removeFolder(folders, m.folder.id)))} title="Its spaces stay, out of the folder.">
+            <TrashIcon size={14} /> Delete folder
+          </button>
+        </>
+      );
+    }
+    const w = m.space;
+    const mine = folders.filter((f) => f.machine === machine);
+    const inside = folderOf(folders, machine, w.key);
+    return (
+      <>
+        <button type="button" role="menuitem" onClick={act(() => void p.onNewTerm(m.group.machine, w.folder))}>
+          <PlusIcon size={14} /> New terminal here
+        </button>
+        {w.folder ? (
+          <>
+            <button type="button" role="menuitem" onClick={act(() => p.onOpenFiles('tree', m.group.machine, w.folder))}>
+              <FolderIcon size={14} /> Files
+            </button>
+            <button type="button" role="menuitem" onClick={act(() => p.onOpenFiles('changes', m.group.machine, w.folder))}>
+              <ChangesIcon size={14} /> Changes
+            </button>
+          </>
+        ) : null}
+        <hr />
+        {mine.length ? <div className="menu-label">Move to folder</div> : null}
+        {mine.map((f) => (
+          <button key={f.id} type="button" role="menuitem" disabled={f.id === inside?.id} onClick={act(() => setFolders(moveSpace(folders, machine, w.key, f.id)))}>
+            <FolderIcon size={14} /> <span className="menu-text">{f.name}</span>
+            {f.id === inside?.id ? <CheckIcon size={13} className="menu-end" /> : null}
+          </button>
+        ))}
+        <button type="button" role="menuitem" onClick={act(() => setNaming({ machine, with: w.key }))}>
+          <NewFolderIcon size={14} /> New folder…
+        </button>
+        {inside ? (
+          <button type="button" role="menuitem" onClick={act(() => setFolders(moveSpace(folders, machine, w.key)))}>
+            <CloseIcon size={14} /> Remove from folder
+          </button>
+        ) : null}
+      </>
+    );
+  };
 
   return (
     <>
       {tree.map(({ group: g, workspaces }) => {
         const head = groupTitle(g, many);
-        const asking = p.asking === (g.machine ?? '');
+        const machine = g.machine ?? '';
+        const asking = p.asking === machine;
+        const rows = arrangeSpaces(workspaces, folders, machine);
         return (
-          <section className="group spaces" key={g.machine ?? ''} aria-label={head.label}>
+          <section className="group spaces" key={machine} aria-label={head.label}>
             <h2 className="group-head">
               <span className="group-label">{head.label}</span>
               {head.note ? (
@@ -321,7 +635,10 @@ export function TerminalList(p: Props) {
                   {head.note}
                 </span>
               ) : null}
-              <button type="button" className="icon push" onClick={() => p.onOpenFiles('tree', g.machine)} title={g.machine ? `Files on ${g.machine}` : 'Files in your home folder'} aria-label="Files">
+              <button type="button" className="icon push" onClick={() => setNaming(naming && !naming.id && naming.machine === machine ? null : { machine })} title="New folder" aria-label="New folder">
+                <NewFolderIcon size={14} />
+              </button>
+              <button type="button" className="icon" onClick={() => p.onOpenFiles('tree', g.machine)} title={g.machine ? `Files on ${g.machine}` : 'Files in your home folder'} aria-label="Files">
                 <FolderIcon size={14} />
               </button>
               {g.machine ? (
@@ -331,8 +648,13 @@ export function TerminalList(p: Props) {
               ) : null}
             </h2>
             {form(g)}
-            <ul>
-              {workspaces.map((w) => spaceRow(g, w))}
+            <ul className={dropAt === `${machine}\u0000` ? 'drop' : undefined} {...dropZone(machine, undefined)}>
+              {naming && !naming.id && naming.machine === machine ? (
+                <li className="folder-row">
+                  <FolderName initial="" onDone={nameDone} />
+                </li>
+              ) : null}
+              {rows.map((r) => (r.kind === 'folder' ? [folderRow(g, r.folder, r.spaces, r.state), r.folder.open && r.spaces.length === 0 ? <li key={`e:${r.folder.id}`} className="side-note in-folder">Drag a space here.</li> : null] : spaceRow(g, r.space, r.folder)))}
               {workspaces.length === 0 && g.state !== 'connecting' && g.state !== 'unreachable' ? <li className="side-note">No spaces yet.</li> : null}
             </ul>
           </section>
@@ -341,38 +663,45 @@ export function TerminalList(p: Props) {
       <section className="group agents" aria-label="Agents">
         <h2 className="group-head">
           <span className="group-label">Agents</span>
+          {agents.length ? <span className="group-note">{agents.length}</span> : null}
+          <button
+            type="button"
+            className={`icon push${look.by === 'space' ? ' on' : ''}`}
+            onClick={() => setLook({ ...look, by: look.by === 'state' ? 'space' : 'state' })}
+            title={look.by === 'state' ? 'Group by space' : 'Group by state'}
+            aria-label={look.by === 'state' ? 'Group by space' : 'Group by state'}
+            aria-pressed={look.by === 'space'}
+          >
+            <GroupIcon size={14} />
+          </button>
         </h2>
-        <ul>
-          {agentGroups.map((w) => (
-            <li key={w.key} className="agent-group">
-              <div className="agent-ws">{cleanText(w.name)}</div>
-              <ul>
-                {w.agents.map((a) => {
-                  const t = a.terminal;
-                  const key = termKey(t);
-                  return (
-                    <li key={`a:${key}`}>
-                      <button
-                        type="button"
-                        className={`item agent-item${key === shownKey ? ' active' : ''}`}
-                        data-state={a.status.state}
-                        onClick={() => p.onOpenTerm(refOf(t))}
-                        title={cleanText(describeActivity(a.status))}
-                      >
-                        <AgentMark name={cleanText(a.status.app ?? '') || cleanText(a.name)} />
-                        <span className="item-text">{cleanText(a.name)}</span>
-                        <span className="agent-since">{sinceText(a.status.since, now)}</span>
-                        <AgentState s={a.status} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
-          ))}
-          {agents.length === 0 ? <li className="side-note">None reporting yet.</li> : null}
-        </ul>
+        {look.by === 'state'
+          ? byState.map(({ state, agents: list }) => {
+              const folded = look.folded.includes(state);
+              return (
+                <div key={state} className="agent-group" data-state={state}>
+                  <button type="button" className="agent-head" aria-expanded={!folded} onClick={() => foldState(state)}>
+                    <span className="agent-head-label">{STATE_LABEL[state]}</span>
+                    <span className="agent-head-count">{list.length}</span>
+                    {folded ? <ChevronRightIcon size={12} className="agent-head-chev" /> : <ChevronDownIcon size={12} className="agent-head-chev" />}
+                  </button>
+                  {folded ? null : <ul>{list.map((a) => agentRow(a, true))}</ul>}
+                </div>
+              );
+            })
+          : agentsByWorkspace(agents).map((w) => (
+              <div key={w.key} className="agent-group">
+                <div className="agent-ws">{cleanText(w.name)}</div>
+                <ul>{w.agents.map((a) => agentRow(a, false))}</ul>
+              </div>
+            ))}
+        {agents.length === 0 ? <p className="side-note">None reporting yet.</p> : null}
       </section>
+      {menu ? (
+        <SideMenu x={menu.x} y={menu.y} label={menu.kind === 'folder' ? menu.folder.name : cleanText(menu.space.name)}>
+          {menuItems(menu)}
+        </SideMenu>
+      ) : null}
     </>
   );
 }

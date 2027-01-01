@@ -1329,64 +1329,90 @@ kbd {
   color: var(--text);
 }
 
-/* Spaces: a row each, its state and name, and under the name its branch or where it is. */
+/* Spaces: one row each, a tile with the space's letter and how many agents it has, its name, and its branch. */
 .item.ws-item {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 1px;
-  height: auto;
-  min-height: 46px;
-  padding: 5px 10px;
+  padding: 0 8px 0 7px;
 }
 
-.ws-line {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  line-height: 19px;
-}
-
-/* The dot takes an icon's room, so the names line up with the rows above. */
-.ws-line > .dot:first-child {
-  margin: 0 4.5px;
-}
-
-.ws-count {
+.ws-tile {
+  position: relative;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ws-tile.home {
+  background: var(--active);
+  color: var(--text-2);
+}
+
+.item .ws-tile.home svg {
+  color: inherit;
+}
+
+/* The agents in a space, on the tile's corner, in the color of the most pressing one. */
+.ws-badge {
+  position: absolute;
+  top: -5px;
+  left: -5px;
   min-width: 14px;
-  text-align: right;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--faint);
+  box-shadow: 0 0 0 2px var(--canvas);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
-.ws-sub {
+.item.active .ws-badge {
+  box-shadow: 0 0 0 2px var(--active);
+}
+
+.ws-badge.state-working {
+  background: var(--busy);
+}
+
+.ws-badge.state-blocked {
+  background: var(--orange);
+}
+
+.ws-badge.state-done {
+  background: var(--ok);
+}
+
+.ws-badge.state-error {
+  background: var(--err);
+}
+
+.ws-meta {
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  min-height: 16px;
-  padding-left: 25px;
+  max-width: 48%;
   font-size: 12px;
-  line-height: 16px;
   color: var(--muted);
 }
 
-.ws-sub svg {
-  flex: none;
-  color: var(--faint);
-}
-
-.ws-branch,
-.ws-where {
+.ws-branch {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.ws-where {
-  color: var(--faint);
 }
 
 .ws-ahead,
@@ -1394,6 +1420,71 @@ kbd {
   flex: none;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+}
+
+/* A space in a folder steps in under it. */
+.ws-row.in-folder > .item {
+  padding-left: 25px;
+}
+
+.side-note.in-folder {
+  padding-left: 27px;
+}
+
+/* Folders of spaces: open, a row with a chevron; folded, how many spaces it has and the most pressing state. */
+.item.folder-item {
+  padding: 0 8px 0 9px;
+  color: var(--text-2);
+}
+
+.folder-sum {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.item .folder-chev {
+  flex: none;
+  color: var(--faint);
+}
+
+/* Where a dragged space would go: into the folder, or out of every folder. */
+.folder-row.drop > .item {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.spaces ul.drop {
+  border-radius: var(--r-ctl);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.folder-form {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 4px 0 9px;
+  border-radius: var(--r-ctl);
+  background: var(--hover);
+}
+
+.folder-form svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.folder-form .field {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--r-inner);
+  font-size: 13.5px;
 }
 
 /* Asking for a new space's folder: the card's corners follow the field's. */
@@ -1432,8 +1523,67 @@ kbd {
   color: var(--faint);
 }
 
-/* Agents: the programs that report how they are doing, under their workspace. A row
-   is the program's mark, its name, how long it has been so, and where it stands. */
+/* Agents: the programs that report how they are doing, by where they stand or under
+   their space. A row is the program's mark, its space and name, how long it has been
+   so, and where it stands. */
+.group-head .icon.on {
+  background: var(--active);
+  color: var(--text);
+}
+
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  margin-top: 2px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--faint);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.agent-head-label {
+  color: var(--muted);
+}
+
+.agent-group[data-state='blocked'] .agent-head-label {
+  color: var(--orange);
+}
+
+.agent-group[data-state='error'] .agent-head-label {
+  color: var(--err);
+}
+
+/* A quiet blue: the working dot's, toned down toward the muted text. */
+.agent-group[data-state='working'] .agent-head-label {
+  color: color-mix(in srgb, var(--busy) 60%, var(--muted));
+}
+
+.agent-head-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-head-chev {
+  margin-left: auto;
+  opacity: 0;
+}
+
+.agent-head:hover .agent-head-chev,
+.agent-head:focus-visible .agent-head-chev,
+.agent-head[aria-expanded='false'] .agent-head-chev {
+  opacity: 1;
+}
+
+.agent-task {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .agent-ws {
   display: flex;
   align-items: center;
@@ -1471,12 +1621,12 @@ kbd {
   line-height: 1;
 }
 
-.agent-mark.hue-0 { background: #d9774f; }
-.agent-mark.hue-1 { background: #4f7fe0; }
-.agent-mark.hue-2 { background: #2f9e6b; }
-.agent-mark.hue-3 { background: #8e6ad8; }
-.agent-mark.hue-4 { background: #c98a1f; }
-.agent-mark.hue-5 { background: #d4577f; }
+:is(.agent-mark, .ws-tile).hue-0 { background: #d9774f; }
+:is(.agent-mark, .ws-tile).hue-1 { background: #4f7fe0; }
+:is(.agent-mark, .ws-tile).hue-2 { background: #2f9e6b; }
+:is(.agent-mark, .ws-tile).hue-3 { background: #8e6ad8; }
+:is(.agent-mark, .ws-tile).hue-4 { background: #c98a1f; }
+:is(.agent-mark, .ws-tile).hue-5 { background: #d4577f; }
 
 /* A coding agent's own mark, on its own ground. */
 .agent-art {
@@ -1494,8 +1644,7 @@ kbd {
 }
 
 .agent-spin,
-.agent-ring,
-.agent-done {
+.agent-ring {
   flex: none;
   margin: 0 1px 0 2px;
 }
@@ -1518,27 +1667,76 @@ kbd {
   box-shadow: inset 0 0 0 1.5px var(--faint);
 }
 
-.agent-item .agent-done {
-  color: var(--ok);
-}
-
-.agent-badge {
+/* Done: a filled dot, in the ring's place. */
+.agent-dot {
   flex: none;
-  padding: 2px 7px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1.35;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px 0 4px;
+  border-radius: 50%;
+  background: var(--ok);
 }
 
-.agent-badge.needs {
+/* Waiting for the user, or failed: a short pill. */
+.agent-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.agent-pill.needs {
   background: var(--orange-soft);
   color: var(--orange);
 }
 
-.agent-badge.failed {
-  background: color-mix(in srgb, var(--err) 14%, transparent);
+.agent-pill.failed {
+  background: var(--err-soft);
   color: var(--err);
+}
+
+/* An idle agent's ring is a button: it marks it unread, so it shows as done until it is looked at. */
+.agent-unread {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.agent-unread::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--faint);
+}
+
+.agent-unread:hover,
+.agent-unread:focus-visible {
+  background: var(--active);
+}
+
+.agent-unread:hover::after,
+.agent-unread:focus-visible::after {
+  background: color-mix(in srgb, var(--ok) 40%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--ok);
+}
+
+.agent-row:has(.agent-unread) .agent-ring {
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3092,6 +3290,41 @@ body.resizing-column * {
 
 .pane-menu kbd {
   margin-left: auto;
+}
+
+.pane-menu hr {
+  height: 1px;
+  margin: 4px 2px;
+  border: 0;
+  background: var(--line);
+}
+
+/* On the dark menu the usual line is the menu's own color. */
+:root[data-theme='dark'] .pane-menu hr {
+  background: var(--line-strong);
+}
+
+.pane-menu svg {
+  flex: none;
+}
+
+.menu-label {
+  padding: 6px 8px 2px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.menu-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pane-menu .menu-end {
+  margin-left: auto;
+  color: var(--muted);
 }
 
 .split-btns {

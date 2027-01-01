@@ -41,6 +41,37 @@ export const FolderPlusIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** A new folder of spaces: a folder, with a plus beside its top corner. */
+export const NewFolderIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.2 12.75H3.35C2.6 12.75 2 12.15 2 11.4V4.6c0-.75.6-1.35 1.35-1.35h2.35c.4 0 .77.18 1.03.48l.9 1.07h1.6" />
+    <path d="M12.25 2.5v4.5M10 4.75h4.5M14 9.25v2.15c0 .75-.6 1.35-1.35 1.35h-.9" />
+  </Icon>
+);
+
+/** A pencil, for giving something another name. */
+export const PencilIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10.6 2.9a1.45 1.45 0 0 1 2.05 0l.45.45a1.45 1.45 0 0 1 0 2.05L6.2 12.3l-3.2.7.7-3.2z" />
+    <path d="M9.4 4.1l2.5 2.5" />
+  </Icon>
+);
+
+/** A bin, for taking something away. */
+export const TrashIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.75 4.25h10.5M6.25 4.25V3c0-.41.34-.75.75-.75h2c.41 0 .75.34.75.75v1.25" />
+    <path d="M4 4.25l.6 8.35c.05.65.6 1.15 1.25 1.15h4.3c.65 0 1.2-.5 1.25-1.15L12 4.25M6.75 7v4.25M9.25 7v4.25" />
+  </Icon>
+);
+
+/** Grouped: two short headings, each with its line under it. */
+export const GroupIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.75 3.5h3.5M5 6.25h8.25M2.75 9.75h3.5M5 12.5h8.25" />
+  </Icon>
+);
+
 export const ChangesIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="4.5" cy="4" r="1.6" />
