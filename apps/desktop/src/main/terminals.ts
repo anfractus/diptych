@@ -1,13 +1,16 @@
 // Terminals for the window: one link per diptych-core (this computer and each
 // machine), the list of terminals, and the one terminal on screen. Terminals
 // live in diptych-core; closing the window leaves them running.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js';
 import { Attachment, CoreErrorCode, coreMissingMessage, findCore, type CoreCommand, type CoreError, type ProgramStatus } from '@diptych/client/terminal/core.js';
 import { addToUserPath, coreAsset, coreInstallDir, coreVersion, installCommand, installCore, INSTALL_GUIDE, putCoreOnPath, type InstallProgress } from '@diptych/client/terminal/install.js';
 import { CoreLink, listMachines, type Term, type TermRef } from '@diptych/client/terminal/link.js';
+import { folderOn } from '@diptych/client/files/browser.js';
 import { HISTORY_LINES, type AttachResult, type CoreAbsent, type TermEvent, type TermGroup, type Tone } from '../shared/api.js';
+import { folderPath } from './files.js';
 
 export interface HubHandlers {
   list: (groups: TermGroup[]) => void;
@@ -26,6 +29,14 @@ const BATCH_MS = 4;
 const BATCH_BYTES = 256 * 1024;
 
 const here = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
+
+function isFolder(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 interface Shown {
   ref: TermRef;
@@ -152,7 +163,8 @@ export class TerminalHub {
   }
 
   groups(): TermGroup[] {
-    return [...this.links.values()].map((l) => ({ machine: l.machine, state: l.state, error: l.error, terminals: l.terminals }));
+    // This computer's home folder, so the window can tell its terminals apart from the ones in a project.
+    return [...this.links.values()].map((l) => ({ machine: l.machine, state: l.state, error: l.error, terminals: l.terminals, ...(l.machine ? {} : { home: os.homedir() }) }));
   }
 
   /** Looks for terminals again, on this computer and every machine, without starting a server. */
@@ -170,13 +182,19 @@ export class TerminalHub {
     return link;
   }
 
-  /** Starts a terminal: in the home folder here, or in the home folder of a machine. */
-  async create(machine: string | undefined, size: { cols: number; rows: number }): Promise<TermRef> {
+  /**
+   * Starts a terminal: in `folder` when given (absolute, from the home folder, or `~/…`), else in
+   * the home folder. Here the folder must be there; on a machine diptych-core is asked where it is.
+   */
+  async create(machine: string | undefined, size: { cols: number; rows: number }, folder?: string): Promise<TermRef> {
+    let cwd = machine ? undefined : folderPath(undefined, folder);
+    if (cwd !== undefined && !isFolder(cwd)) throw new Error(`There is no folder at ${cwd}.`);
     const link = await this.link(machine);
     try {
       if (machine && !link.open) this.on.notice(`Connecting to ${machine}…`, 'info');
       const ch = await link.connect(true);
-      const info = await ch.start(machine ? size : { ...size, cwd: os.homedir() });
+      if (machine && folder) cwd = await folderOn(ch, machine, folderPath(machine, folder));
+      const info = await ch.start(cwd === undefined ? size : { ...size, cwd });
       await link.readList();
       return machine ? { machine, id: info.id } : { id: info.id };
     } catch (err) {

@@ -5,6 +5,7 @@
 // the settings page.
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -314,7 +315,8 @@ function registerRequests(): void {
   handle('term:install-core', () => installCore());
   handle('term:list', () => terminals().groups());
   listen('term:refresh', () => terminals().refresh());
-  handle('term:create', (machine, cols, rows) => terminals().create(check.machine(machine), check.size(cols, rows)));
+  handle('term:create', (machine, cols, rows, folder) => terminals().create(check.machine(machine), check.size(cols, rows), check.optionalPath(folder)));
+  handle('term:pick-folder', (cols, rows) => pickTerminalFolder(check.size(cols, rows)));
   handle('term:attach', (seq, ref, cols, rows) => terminals().attach(check.seq(seq), check.termRef(ref), check.size(cols, rows)));
   listen('term:input', (data, binary) => terminals().input(check.text(data), binary === true));
   listen('term:resize', (cols, rows) => terminals().resize(check.size(cols, rows)));
@@ -472,6 +474,14 @@ function openSettings(page?: SettingsPageId): void {
   devTools(view.webContents);
   const at = page ? `#${page}` : '';
   void view.webContents.loadURL(DEV_URL ? `${DEV_URL}/${SETTINGS_PAGE}${at}` : `${ORIGIN}/${SETTINGS_PAGE}${at}`);
+}
+
+/** A new workspace: a folder chosen in the system's dialog, and a terminal there. */
+async function pickTerminalFolder(size: { cols: number; rows: number }): Promise<TermRef | null> {
+  if (!win || win.isDestroyed()) return null;
+  const picked = await dialog.showOpenDialog(win, { title: 'Open a workspace', buttonLabel: 'Open', defaultPath: os.homedir(), properties: ['openDirectory'] });
+  const folder = picked.canceled ? undefined : picked.filePaths[0];
+  return folder ? terminals().create(undefined, size, folder) : null;
 }
 
 /**

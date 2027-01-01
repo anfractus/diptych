@@ -400,6 +400,15 @@ test('The hub starts, shows, types into, resizes and closes terminals', async ()
   assert.deepEqual(Object.keys(ref), ['id']);
   assert.ok(hub.groups()[0].terminals.some((t) => t.id === ref.id));
   assert.equal(hub.groups()[0].terminals.find((t) => t.id === ref.id).cwd, os.homedir());
+  assert.equal(hub.groups()[0].home, os.homedir());
+  // A workspace opens where asked; a folder that is not there is refused before anything starts.
+  const project = tempDir('diptych-desktop-project-');
+  const inProject = await hub.create(undefined, { cols: 40, rows: 10 }, project);
+  assert.equal(hub.groups()[0].terminals.find((t) => t.id === inProject.id).cwd, project);
+  const count = hub.groups()[0].terminals.length;
+  await assert.rejects(hub.create(undefined, { cols: 40, rows: 10 }, path.join(project, 'not-here')), /There is no folder at .*not-here\./);
+  assert.equal(hub.groups()[0].terminals.length, count);
+  await hub.kill(inProject);
 
   const shown = await hub.attach(1, ref, { cols: 40, rows: 10 });
   assert.equal(shown.state, 'running');

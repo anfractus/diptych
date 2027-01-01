@@ -53,6 +53,8 @@ export interface TermGroup {
   /** Why the machine could not be reached. */
   error?: string;
   terminals: Term[];
+  /** This computer's home folder: its terminals there share the `~` workspace. */
+  home?: string;
 }
 
 export type AttachResult =
@@ -177,7 +179,10 @@ export interface DiptychApi {
     list(): Promise<TermGroup[]>;
     onList(fn: (groups: TermGroup[]) => void): () => void;
     refresh(): void;
-    create(machine: string | undefined, cols: number, rows: number): Promise<TermRef>;
+    /** `folder`: absolute, from the home folder, or `~/…`; the home folder when left out. */
+    create(machine: string | undefined, cols: number, rows: number, folder?: string): Promise<TermRef>;
+    /** Asks for a folder on this computer and starts a terminal there; null when none was chosen. */
+    pickFolder(cols: number, rows: number): Promise<TermRef | null>;
     attach(seq: number, ref: TermRef, cols: number, rows: number): Promise<AttachResult>;
     onEvent(fn: (e: TermEvent) => void): () => void;
     /** Key presses and pasted text; `binary` for bytes that are not UTF-8 (some mouse reports). */
