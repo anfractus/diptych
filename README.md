@@ -9,7 +9,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 ## Why Diptych
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
-- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
+- **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Your terminals are gathered by project, and every agent at work is listed in one place, the ones waiting for you first. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
 - **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek, the OpenAI API or Ollama as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can [write an extension](docs/extensions.md) for another model.
 - **Extensions can't look around.** Each extension runs in a process of its own that can read only its own folder: it cannot open your files, write anywhere or start programs. It gets your key with each request and never keeps it.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed. Keep a personal and a work account side by side and switch between them.
@@ -141,24 +141,26 @@ curl -fsSL https://raw.githubusercontent.com/Anfractus/diptych-core/main/install
 
 The script downloads the latest release for your system, checks it against the release's checksums and installs it where Diptych finds it: on your `PATH` on Windows, in `~/.local/bin` on macOS and Linux. Run it again to update. You can also [download it yourself](https://github.com/Anfractus/diptych-core/releases/latest) and put it on your `PATH`, or set `DIPTYCH_CORE` to its full path. diptych-core is not code-signed yet, so with Windows' Smart App Control on it can't run for now; [its README](https://github.com/Anfractus/diptych-core#install) has the details.
 
-1. In Diptych, type `/terminal`, or press `tab` and pick **+ New terminal**. The terminal opens in the folder you started Diptych from, running your usual shell.
-2. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal and `x` closes the selected terminal.
+1. In Diptych, type `/terminal`, or press `tab`, pick **+ New workspace** and type the folder to work in (or just press `enter` for the folder you started Diptych from). `/terminal ~/code/web` opens one in another folder. The terminal runs your usual shell.
+2. Everything you type goes to the terminal, `ctrl+c` included. Press `ctrl+]` to step back to the list, where `enter` opens a chat or another terminal, `n` opens another terminal in the same folder and `x` closes the selected terminal.
 
 Scroll back with the mouse wheel or `shift+pgup` to see the terminal's whole history, including everything printed while Diptych was closed. Move with `↑ ↓ pgup pgdn`, press `esc` to return, or just keep typing: you are taken back and the key goes to the program.
 
 The mouse works the way you expect: click a terminal to type into it, click a chat or terminal in the list to open it, and programs that use the mouse, such as editors and system monitors, get your clicks and scrolls. While a terminal is on screen, hold `shift` as you drag to select text.
 
+**Workspaces.** The list gathers your terminals by the folder they started in, so each project is a workspace of its own, named after its folder. Press `enter`, `→` or `←` on a workspace to fold it away, and `n` to open another terminal there. A folded workspace still shows how many terminals it has and the most pressing status among them.
+
 Every terminal diptych-core is running shows up in the list, including ones you started from its own command line. When a program ends, its last screen stays readable until you close it.
 
 **Back after a restart.** Restart your computer and your terminals are back in the list, with their names and folders. Shells open again by themselves. Other programs wait for you, marked `↻`: open one to see the exact command it would run, then press `enter` to run it again, or `s` to open a shell in its folder instead. Programs can ask to come back a certain way, such as an editor reopening the files you had open (with the OSC 7577 escape sequence), and nothing runs until you say so.
 
-**Your own servers.** Add a server once with diptych-core (`diptych-core machine add me@my-server`, see its README), and it gets a section of its own in the list, with its terminals and its own **+ New terminal**. You can also type `/terminal my-server`. These terminals run on the server itself, so builds and agents keep going even while your laptop is off, and everything here works the same way: history, the mouse, status marks, and coming back after the server restarts. Diptych talks to each server over a single SSH connection, however many of its terminals you have open. A server that cannot be reached is marked in the list, and Diptych keeps checking on it.
+**Your own servers.** Add a server once with diptych-core (`diptych-core machine add me@my-server`, see its README), and it gets a section of its own in the list, with its workspaces and its own **+ New workspace**. You can also type `/terminal my-server`, or `/terminal my-server ~/app` for a folder there. These terminals run on the server itself, so builds and agents keep going even while your laptop is off, and everything here works the same way: history, the mouse, status marks, and coming back after the server restarts. Diptych talks to each server over a single SSH connection, however many of its terminals you have open. A server that cannot be reached is marked in the list, and Diptych keeps checking on it.
 
-**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Diptych: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Diptych tells you in the status bar and rings the bell, so you can get on with something else while your agents work. The desktop app tells you in its window too, and with a system notification while it is not in front: click the notification to open that terminal.
+**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Diptych: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. Every one of them is also listed under **Agents**, with its workspace: the ones waiting for you come first, then the ones that failed or finished, and `enter` takes you straight to it. When a terminal in the background finishes, fails or starts waiting for you, Diptych tells you in the status bar and rings the bell, so you can get on with something else while your agents work. The desktop app tells you in its window too, and with a system notification while it is not in front: click the notification to open that terminal.
 
 ## Files
 
-See what is in a project without leaving Diptych. Type `/files` to browse the folder you started Diptych from, `/files ~/notes` for any other folder, or `/files my-server` for your home folder on one of your servers. In the list, press `f` on a terminal to open the folder it is in.
+See what is in a project without leaving Diptych. Type `/files` to browse the folder you started Diptych from, `/files ~/notes` for any other folder, or `/files my-server` for your home folder on one of your servers. In the list, press `f` on a terminal or a workspace to open its folder.
 
 Folders sit on the left and open in place with `→` or `enter`. The selected file is shown on the right with line numbers, so you can read code, logs and configs as they are. Scroll it with `shift+↑ ↓` or `pgup pgdn`, press `backspace` to go up a folder, and `esc` to go back. The view keeps itself up to date: when a build writes a file or an agent edits one, the tree and the file on screen change with it, on your servers too. Files are only ever read, never changed, and names and text that try to pass escape sequences to your terminal are shown as plain symbols.
 
@@ -199,7 +201,7 @@ Each message supports up to eight PNG, JPEG, WebP or GIF pictures (5 MB each) an
 | `/system <text>` | Set a system prompt (leave empty to clear it) |
 | `/currency <code> <rate>` | Also show costs in your currency, e.g. `/currency EUR 0.92` (`/currency off` to stop) |
 | `/delete` | Delete the current chat |
-| `/terminal [machine]` | Open a new terminal, on this computer or on one of your servers |
+| `/terminal [machine] [folder]` | Open a new terminal, on this computer or on one of your servers, in the folder you name |
 | `/files [machine] [folder]` | Browse files, on this computer or on one of your servers |
 | `/diff [machine] [folder]` | See what changed since the last git commit |
 | `/help` | Show all commands and shortcuts |
@@ -216,9 +218,11 @@ Each message supports up to eight PNG, JPEG, WebP or GIF pictures (5 MB each) an
 | `ctrl+r` | Show or hide the thinking |
 | `tab` | Jump to the list of chats and terminals and back |
 | `ctrl+]` | Leave a terminal and go back to the list |
+| `n` | Open another terminal in the folder of the workspace or terminal selected in the list |
+| `→`, `←` | Open or fold the workspace selected in the list |
 | `x` | Close the terminal selected in the list |
-| `f` | Browse the folder of the terminal selected in the list |
-| `d` | See what changed in the git repository of the terminal selected in the list |
+| `f` | Browse the folder of the terminal or workspace selected in the list |
+| `d` | See what changed in the git repository of the terminal or workspace selected in the list |
 | `enter`, `s` | In the changes: give the diff the whole view, show it side by side |
 | `shift+pgup`, mouse wheel | Scroll back through a terminal's history |
 | `enter`, `s` | In a terminal marked `↻`: run its program again, or open a shell instead |
