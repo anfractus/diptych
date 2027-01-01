@@ -22,6 +22,19 @@ export interface StoredSettings extends Settings {
 export interface ExtensionSecrets {
   secrets?: Secrets;
   status?: AccountStatus;
+  /** For an extension that takes several accounts: the id of the one above, in use, and its key. */
+  account?: string;
+  key?: string;
+  /** The other accounts signed in to it. */
+  others?: SavedAccount[];
+}
+
+/** One of the accounts of an extension that takes several. */
+export interface SavedAccount {
+  account: string;
+  key?: string;
+  secrets: Secrets;
+  status?: AccountStatus;
 }
 
 /** Keys and sign-ins, by extension, held in memory by the service. */

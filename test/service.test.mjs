@@ -466,6 +466,11 @@ test('Service: a Claude key is kept and never sent back; Claude answers, another
 test('Service: Sign in with ChatGPT runs in the service and keeps the tokens there', async () => {
   const a = await connect();
   const seen = record(a);
+  for (const bad of [{ account: '../x' }, { add: 'yes' }, { account: 'abc', add: true }]) {
+    await assert.rejects(a.call('login.start', { extension: CHATGPT, ...bad }), (e) => e.code === -32602, JSON.stringify(bad));
+  }
+  await assert.rejects(a.call('logout', { extension: CHATGPT, account: 7 }), (e) => e.code === -32602);
+  await assert.rejects(a.call('accounts.use', { extension: CHATGPT }), (e) => e.code === -32602);
   const { url } = await a.call('login.start', { extension: CHATGPT });
   assert.match(new URL(url).searchParams.get('redirect_uri'), /^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/);
   // Instead of a browser: open the authorize URL and follow the redirect to the callback.

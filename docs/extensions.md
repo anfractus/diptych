@@ -104,7 +104,7 @@ serve({
 | `protocol` | `1`, the protocol on this page |
 | `provider.mark` | One capital letter or digit, drawn on the provider's tile |
 | `provider.billing` | `api` (pay as you go), `plan` (a subscription) or `local` (on the person's computer) |
-| `provider.auth` | `{ "type": "apiKey", "keyUrl": "…" }` for an API key (Diptych links to `keyUrl`, which must be https), `{ "type": "signin", "label": "Sign in with …" }` for a sign-in in the browser, or `{ "type": "none" }` |
+| `provider.auth` | `{ "type": "apiKey", "keyUrl": "…" }` for an API key (Diptych links to `keyUrl`, which must be https), `{ "type": "signin", "label": "Sign in with …" }` for a sign-in in the browser (add `"multipleAccounts": true` to let the person sign in to several accounts, one of them in use at a time), or `{ "type": "none" }` |
 | `provider.thinking` | Whether any of its models can think before answering, so Diptych offers the thinking switch |
 | `provider.downloads` | Optional. Set to `true` to show a model library and support downloads by name. |
 | `env` | Up to 10 names that start with `DIPTYCH_`, passed on from the environment. Use them for settings a test needs, such as the address of a stand-in server. |
@@ -182,6 +182,13 @@ async signIn({ secrets, signal, open }) {
 
 The sign-in has 6 minutes to finish; `signal` is aborted if the person cancels. `signOut({ secrets })` returns `{ secrets, status, revoked }`.
 
+With `"multipleAccounts": true`, Diptych keeps each account's secrets apart and gives every request those of the account in use; whatever `save` keeps goes to the account the request was for, even if the person has put another one in use since. Two more things are yours to do:
+
+- `signIn` gets `add: true` when the person adds another account. `secrets` are then the account in use's: keep from them only what belongs to this computer whatever the account (an id for the computer, say), and start a sign-in of its own, not a sign-in again to that account.
+- `signIn` returns a `key` as well: something that tells one account from another, such as the id your provider issues for the sign-in. Signing in to an account Diptych keeps already, under the same key, replaces it instead of adding it twice. The key stays with Diptych and no app sees it.
+
+Signing out of one of several accounts forgets it; Diptych keeps the secrets `signOut` returns only for the last one.
+
 When tokens are refreshed during `models` or `chat`, call `save(secrets, status)` with everything to keep, in one call: the access token, when it expires, what it may do and the refresh token, together. `status` is `{ configured, account?, detail?, link? }`: `account` names who is signed in, `detail` is one line about the account, `link` a page that helps. Never put a key or token in it. Secrets can be up to 256 KB.
 
 ### Failures
@@ -205,15 +212,15 @@ Every message is one line of JSON, up to 16 MiB. Write nothing else to stdout: a
 | Method | Params | Result | Time allowed |
 |---|---|---|---|
 | `initialize` | `{ protocol, host: { name, version } }` | `{ protocol }` | 15 s |
-| `models.list` | `{ secrets }` | `{ models: [{ id, label, thinking?, images?, note? }] }` | 60 s |
-| `models.library` | `{ secrets }` | `{ models, moreUrl? }` | 60 s |
-| `models.download` | `{ id, model, secrets }` | `{ chatModel?: string \| null }` when complete | no limit |
-| `models.remove` | `{ model, secrets }` | `{}` | 60 s |
-| `chat.stream` | `{ id, secrets, model, messages, system?, thinking, effort }` | `{}`, once the reply is written | no limit |
-| `account.status` | `{ secrets }` | `{ configured, account?, detail?, link? }` | 10 s |
-| `signin.start` | `{ secrets }` | `{ url }`, as soon as the page is ready | 30 s |
+| `models.list` | `{ secrets, account? }` | `{ models: [{ id, label, thinking?, images?, note? }] }` | 60 s |
+| `models.library` | `{ secrets, account? }` | `{ models, moreUrl? }` | 60 s |
+| `models.download` | `{ id, model, secrets, account? }` | `{ chatModel?: string \| null }` when complete | no limit |
+| `models.remove` | `{ model, secrets, account? }` | `{}` | 60 s |
+| `chat.stream` | `{ id, secrets, account?, model, messages, system?, thinking, effort }` | `{}`, once the reply is written | no limit |
+| `account.status` | `{ secrets, account? }` | `{ configured, account?, detail?, link? }` | 10 s |
+| `signin.start` | `{ secrets, account?, add? }` | `{ url }`, as soon as the page is ready | 30 s |
 | `signin.cancel` | `{}` | `{}` | 5 s |
-| `signout` | `{ secrets }` | `{ secrets, status, revoked }` | 60 s |
+| `signout` | `{ secrets, account? }` | `{ secrets, status, revoked }` | 60 s |
 
 **Notices from Diptych:** `chat.cancel { id }` stops the reply with that `id`. `models.cancel { id }` stops a download. Diptych allows five seconds for cancellation before it stops waiting.
 
@@ -225,10 +232,10 @@ Every message is one line of JSON, up to 16 MiB. Write nothing else to stdout: a
 | `chat.text` | `{ id, text }` |
 | `chat.reasoning` | `{ id, text }` |
 | `chat.usage` | `{ id, usage: { inputTokens, outputTokens, cachedInputTokens?, reasoningTokens? }, costUsd?, model? }` |
-| `secrets.update` | `{ secrets, status }` |
+| `secrets.update` | `{ secrets, status, account?, key? }` |
 | `signin.finished` | `{ ok, message? }` |
 
-`chat.*` notices count only with the `id` of a reply that is being written. **Errors** use code `-32002` for a failure to show as it is, with an optional `data: { code }`; an unknown method answers `-32601`.
+For an extension that takes several accounts, the requests that carry `secrets` also name the `account` they belong to; send it back in `secrets.update`, with a `key` after a sign-in. `chat.*` notices count only with the `id` of a reply that is being written. **Errors** use code `-32002` for a failure to show as it is, with an optional `data: { code }`; an unknown method answers `-32601`.
 
 You can try an extension by hand from its folder:
 

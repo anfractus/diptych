@@ -145,8 +145,12 @@ test('Extensions: manifests are checked before anything runs', () => {
     [{ provider: { mark: 'T', billing: 'free', auth: { type: 'none' }, thinking: false } }, /billing/],
     [{ provider: { mark: 'T', billing: 'api', auth: { type: 'apiKey', keyUrl: 'http://example.com' } , thinking: false } }, /keyUrl/],
     [{ provider: { mark: 'T', billing: 'api', auth: { type: 'password' }, thinking: false } }, /auth/],
+    [{ provider: { mark: 'T', billing: 'plan', auth: { type: 'signin', label: 'Sign in', multipleAccounts: 'yes' }, thinking: false } }, /multipleAccounts/],
   ];
   for (const [over, why] of bad) assert.throws(() => checkManifest(manifest(over)), why, JSON.stringify(over));
+  const signin = (auth) => checkManifest(manifest({ provider: { mark: 'T', billing: 'plan', auth, thinking: false } })).provider.auth;
+  assert.deepEqual(signin({ type: 'signin', label: 'Sign in', multipleAccounts: true }), { type: 'signin', label: 'Sign in', multipleAccounts: true });
+  assert.deepEqual(signin({ type: 'signin', label: 'Sign in', multipleAccounts: false }), { type: 'signin', label: 'Sign in' });
 });
 
 test('Extensions: added from folders, listed without secrets, and removed', async () => {
@@ -198,9 +202,9 @@ test('Extensions: the example answers, thinks, stops, and its words come clean',
 });
 
 /** Writes an extension to a new folder; `code` is its main.mjs, speaking JSON-RPC by hand. */
-function handMade(id, code) {
+function handMade(id, code, provider = { mark: 'X', billing: 'local', auth: { type: 'none' }, thinking: false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diptych-ext-'));
-  fs.writeFileSync(path.join(dir, 'extension.json'), JSON.stringify(manifest({ id, name: id, provider: { mark: 'X', billing: 'local', auth: { type: 'none' }, thinking: false } })));
+  fs.writeFileSync(path.join(dir, 'extension.json'), JSON.stringify(manifest({ id, name: id, provider })));
   fs.writeFileSync(
     path.join(dir, 'main.mjs'),
     `import readline from 'node:readline';
@@ -250,6 +254,108 @@ handlers['models.list'] = async () => {
     assert.equal(raw.report.spawn, 'ERR_ACCESS_DENIED');
     // Only names programs need; on Windows the system adds a few (PATH, TEMP, USERPROFILE…).
     assert.ok(!/ANTHROPIC|OPENAI|DIPTYCH/i.test(raw.report.env), raw.report.env);
+  } finally {
+    await local.stopAll();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Extensions: one that takes several accounts keeps each apart, one of them in use', async () => {
+  const ID = 'tests.accounts';
+  const dir = handMade(
+    ID,
+    `const people = ['ann', 'bob', 'ann'];
+const seen = [];
+handlers['models.list'] = async (p) => ({ models: [{ id: (p.secrets.user ?? 'nobody') + '-' + (p.account ?? 'none'), label: 'M' }] });
+handlers['signin.start'] = async (p) => {
+  const user = people[seen.length];
+  seen.push({ add: p.add === true, had: p.secrets.user ?? null });
+  setTimeout(() => {
+    const secrets = { user, host: p.secrets.host ?? 'host-1', token: user + '-1' };
+    send({ method: 'secrets.update', params: { secrets, status: { configured: true, account: user + '@example.com' }, account: p.account, key: 'key-' + user } });
+    send({ method: 'signin.finished', params: { ok: true } });
+  }, 20);
+  return { url: 'https://example.com/signin' };
+};
+handlers['chat.stream'] = async (p) => {
+  // A refreshed sign-in, saved a moment later, for the account the request named.
+  await new Promise((r) => setTimeout(r, 300));
+  send({ method: 'secrets.update', params: { secrets: { ...p.secrets, token: p.secrets.token + '+' }, status: { configured: true, account: p.secrets.user + '@example.com' }, account: p.account } });
+  send({ method: 'chat.text', params: { id: p.id, text: 'hi ' + p.secrets.user } });
+  return {};
+};
+handlers['signout'] = async (p) => ({ secrets: { host: p.secrets.host }, status: { configured: false }, revoked: true });
+handlers['tests.seen'] = async () => ({ seen });`,
+    { mark: 'X', billing: 'plan', auth: { type: 'signin', label: 'Sign in', multipleAccounts: true }, thinking: false },
+  );
+  const local = newRegistry();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const signIn = async (opts) => {
+    const before = signIns.length;
+    await local.signIn(ID, opts);
+    for (let i = 0; i < 100 && signIns.length === before; i++) await sleep(20);
+    return signIns.at(-1);
+  };
+  const accounts = () => local.infos().find((e) => e.id === ID).accounts;
+  const models = async () => (await local.listModels(ID)).map((m) => m.id);
+  const saved = (account) => {
+    const e = creds.extensions[ID];
+    return e.account === account ? e.secrets : e.others?.find((o) => o.account === account)?.secrets;
+  };
+  const reply = (model) => collect(local.stream(ID, req({ model }), true, new AbortController().signal));
+  try {
+    await local.addLocal(dir);
+    assert.deepEqual(accounts(), []);
+    assert.deepEqual(await signIn(), [ID, true, undefined, 'ann@example.com']);
+    const [ann] = accounts();
+    assert.deepEqual(ann, { id: ann.id, account: 'ann@example.com', configured: true, active: true });
+    assert.match(ann.id, /^[a-f0-9]{12}$/);
+    assert.deepEqual(await models(), [`ann-${ann.id}`]);
+
+    // Another account is added and put in use; the first one stays.
+    assert.deepEqual(await signIn({ add: true }), [ID, true, undefined, 'bob@example.com']);
+    let list = accounts();
+    assert.deepEqual(list.map((a) => [a.account, a.active]), [['ann@example.com', false], ['bob@example.com', true]]);
+    const bob = list[1];
+    assert.deepEqual(await models(), [`bob-${bob.id}`]);
+    // It starts from the secrets of the account in use, for what is kept for this computer.
+    const { seen } = await local['proc'](local.find(ID)).request('tests.seen', {});
+    assert.deepEqual(seen, [{ add: false, had: null }, { add: true, had: 'ann' }]);
+    assert.equal(saved(bob.id).host, 'host-1');
+
+    // Adding an account kept already (the same key) replaces it and puts it in use.
+    assert.deepEqual(await signIn({ add: true }), [ID, true, undefined, 'ann@example.com']);
+    assert.deepEqual(accounts().map((a) => [a.id, a.active]), [[ann.id, true], [bob.id, false]]);
+
+    // What a reply saves goes to its own account, even once another is put in use.
+    local.useAccount(ID, bob.id);
+    assert.deepEqual(await models(), [`bob-${bob.id}`]);
+    const bobs = reply(`bob-${bob.id}`);
+    await sleep(50);
+    local.useAccount(ID, ann.id);
+    assert.equal((await bobs).text, 'hi bob');
+    assert.equal(saved(bob.id).token, 'bob-1+');
+    assert.equal(saved(ann.id).token, 'ann-1');
+    assert.equal(accounts().find((a) => a.active).id, ann.id);
+
+    // An account signed out during a reply is not brought back by what the reply saves;
+    // the other one takes its place.
+    const anns = reply(`ann-${ann.id}`);
+    await sleep(50);
+    assert.deepEqual(await local.signOut(ID, ann.id), { revoked: true });
+    assert.equal((await anns).text, 'hi ann');
+    assert.deepEqual(accounts(), [{ id: bob.id, account: 'bob@example.com', configured: true, active: true }]);
+    assert.equal(saved(ann.id), undefined);
+
+    assert.throws(() => local.useAccount(ID, 'nope'), /not signed in here/);
+    await assert.rejects(local.signOut(ID, 'nope'), /not signed in here/);
+    await assert.rejects(local.signIn(ID, { account: 'nope' }), /not signed in here/);
+
+    // Signing out of the last one: nothing is listed, what is kept for this computer stays.
+    await local.signOut(ID);
+    assert.deepEqual(accounts(), []);
+    assert.deepEqual(creds.extensions[ID].secrets, { host: 'host-1' });
+    assert.equal(local.infos().find((e) => e.id === ID).status.configured, false);
   } finally {
     await local.stopAll();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -388,11 +494,12 @@ test('ChatGPT: an expired token is refreshed and the refresh token rotates', asy
 });
 
 test('ChatGPT through its extension: signing in from the sandbox keeps the tokens with the service', async () => {
+  const before = signIns.length;
   const { url } = await reg.signIn(CHATGPT);
   assert.equal(reg.signingIn, CHATGPT);
   assert.match(url, /\/auth\/api\/accounts\/authorize\?/);
   await browser(url);
-  for (let i = 0; i < 100 && !signIns.length; i++) await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 100 && signIns.length === before; i++) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(signIns.at(-1), [CHATGPT, true, undefined, 'user@example.com']);
   assert.equal(reg.signingIn, undefined);
   const kept = creds.extensions[CHATGPT];

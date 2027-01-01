@@ -84,7 +84,10 @@ export function checkManifest(v: unknown): ExtensionManifest {
   const a = record(p.auth, 'provider.auth');
   let auth: ExtensionAuth;
   if (a.type === 'apiKey') auth = a.keyUrl === undefined ? { type: 'apiKey' } : { type: 'apiKey', keyUrl: httpsUrl(a.keyUrl, 'provider.auth.keyUrl') };
-  else if (a.type === 'signin') auth = { type: 'signin', label: text(a.label, 'provider.auth.label', 40) };
+  else if (a.type === 'signin') {
+    if (a.multipleAccounts !== undefined && typeof a.multipleAccounts !== 'boolean') throw new Error('provider.auth.multipleAccounts must be true or false.');
+    auth = { type: 'signin', label: text(a.label, 'provider.auth.label', 40), ...(a.multipleAccounts === true ? { multipleAccounts: true } : {}) };
+  }
   else if (a.type === 'none') auth = { type: 'none' };
   else throw new Error('provider.auth.type must be apiKey, signin or none.');
   if (typeof p.thinking !== 'boolean') throw new Error('provider.thinking must be true or false.');
@@ -278,10 +281,20 @@ export interface ExtensionModel {
 /** A model an extension can download, for one whose manifest sets `provider.downloads`. */
 export type ExtensionLibraryModel = LibraryModel;
 
-export interface StreamParams {
+/**
+ * For an extension that takes several accounts, the requests that carry secrets
+ * also name the account they belong to. Its `secrets.update` notices name it
+ * back, so what it saves goes to that account, even after another one is put
+ * in use.
+ */
+export interface AccountParams {
+  secrets: Secrets;
+  account?: string;
+}
+
+export interface StreamParams extends AccountParams {
   /** Names this reply in the notices about it. */
   id: string;
-  secrets: Secrets;
   model: string;
   messages: WireMessage[];
   system?: string;
@@ -293,20 +306,24 @@ export interface StreamParams {
 export interface ExtensionMethods {
   initialize: { params: { protocol: number; host: { name: string; version: string } }; result: { protocol: number } };
   /** Whether the extension can chat right now, for those with nothing to set up. */
-  'account.status': { params: { secrets: Secrets }; result: AccountStatus };
-  'models.list': { params: { secrets: Secrets }; result: { models: ExtensionModel[] } };
+  'account.status': { params: AccountParams; result: AccountStatus };
+  'models.list': { params: AccountParams; result: { models: ExtensionModel[] } };
   /** Writes a reply with `chat.*` notices; answers once it is done. */
   'chat.stream': { params: StreamParams; result: Record<string, never> };
-  /** Starts signing in. The service opens the address in the browser; `signin.finished` follows. */
-  'signin.start': { params: { secrets: Secrets }; result: { url: string } };
+  /**
+   * Starts signing in. The service opens the address in the browser; `signin.finished` follows.
+   * With `add`, to another account, not the one the secrets are for: they are passed for
+   * what the extension keeps for this computer whatever the account.
+   */
+  'signin.start': { params: AccountParams & { add?: boolean }; result: { url: string } };
   'signin.cancel': { params: Record<string, never>; result: Record<string, never> };
-  signout: { params: { secrets: Secrets }; result: { secrets: Secrets; status: AccountStatus; revoked: boolean } };
+  signout: { params: AccountParams; result: { secrets: Secrets; status: AccountStatus; revoked: boolean } };
   /** The models it can download, and whether each is here. For an extension whose manifest sets `provider.downloads`. */
-  'models.library': { params: { secrets: Secrets }; result: { models: ExtensionLibraryModel[]; moreUrl?: string } };
+  'models.library': { params: AccountParams; result: { models: ExtensionLibraryModel[]; moreUrl?: string } };
   /** Downloads a model, telling how it goes with `models.progress`; answers once it is here. */
-  'models.download': { params: { id: string; model: string; secrets: Secrets }; result: { chatModel?: string | null } };
+  'models.download': { params: AccountParams & { id: string; model: string }; result: { chatModel?: string | null } };
   /** Deletes a downloaded model. */
-  'models.remove': { params: { model: string; secrets: Secrets }; result: Record<string, never> };
+  'models.remove': { params: AccountParams & { model: string }; result: Record<string, never> };
 }
 
 /** Notices from the service to an extension. */
@@ -323,8 +340,12 @@ export interface ExtensionNotices {
   'chat.reasoning': { id: string; text: string };
   /** `model` names the model that wrote the reply, when another one took over. */
   'chat.usage': { id: string; usage: Usage; costUsd?: number; model?: string };
-  /** Keep these instead of the secrets kept so far, such as a refreshed sign-in. */
-  'secrets.update': { secrets: Secrets; status: AccountStatus };
+  /**
+   * Keep these instead of the secrets kept so far, such as a refreshed sign-in.
+   * `account` is the one the request named. After signing in, `key` tells one
+   * account from another: signing in to an account kept already replaces it.
+   */
+  'secrets.update': { secrets: Secrets; status: AccountStatus; account?: string; key?: string };
   'signin.finished': { ok: boolean; message?: string };
   /** How a download is going: what it is doing, and bytes so far and in all once they are known. */
   'models.progress': { id: string; status: string; completed?: number; total?: number };

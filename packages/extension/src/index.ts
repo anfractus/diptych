@@ -13,6 +13,11 @@
  * Its key or sign-in comes with each request as `secrets`; to change them (a
  * refreshed sign-in, say), call `save`.
  *
+ * An extension that signs in can take several accounts, one of them in use at a
+ * time: set `provider.auth.multipleAccounts` in its manifest, give `signIn` a
+ * `key` for each account and handle `add`. Diptych keeps each account's secrets
+ * apart and gives each request those of one account; `save` keeps them with it.
+ *
  * An extension whose models run on this computer can offer models to download:
  * set `provider.downloads` in its manifest and give `library`, `download` and
  * `removeModel`.
@@ -39,7 +44,7 @@ export class ExtensionError extends Error {
 export type Save = (secrets: Secrets, status: AccountStatus) => void;
 
 /** A reply to write. */
-export interface Chat extends Omit<StreamParams, 'id'> {
+export interface Chat extends Omit<StreamParams, 'id' | 'account'> {
   /** Aborted when the person stops the reply. */
   signal: AbortSignal;
   text(text: string): void;
@@ -51,6 +56,12 @@ export interface Chat extends Omit<StreamParams, 'id'> {
 
 export interface SignIn {
   secrets: Secrets;
+  /**
+   * Signing in to another account, for an extension that takes several: the
+   * secrets are another account's. Keep from them only what is kept for this
+   * computer whatever the account, and start a sign-in of its own.
+   */
+  add: boolean;
   /** Aborted when the person cancels. */
   signal: AbortSignal;
   /** Call once the sign-in page is ready: Diptych opens it in the browser. */
@@ -73,8 +84,12 @@ export interface Extension {
   chat(chat: Chat): Promise<void>;
   /** For an extension with nothing to set up: can it chat right now? */
   status?(ctx: { secrets: Secrets }): Promise<AccountStatus>;
-  /** Signs in; resolves with what to keep once it is done. */
-  signIn?(s: SignIn): Promise<{ secrets: Secrets; status: AccountStatus }>;
+  /**
+   * Signs in; resolves with what to keep once it is done. `key` tells one account
+   * from another, for an extension that takes several: signing in to an account
+   * kept already replaces it. Never a key or token; it stays with Diptych.
+   */
+  signIn?(s: SignIn): Promise<{ secrets: Secrets; status: AccountStatus; key?: string }>;
   signOut?(ctx: { secrets: Secrets }): Promise<{ secrets: Secrets; status: AccountStatus; revoked: boolean }>;
   /** The models it can download, and whether each is here; `moreUrl` is where to find others by name. */
   library?(ctx: { secrets: Secrets }): Promise<{ models: ExtensionLibraryModel[]; moreUrl?: string }>;
@@ -92,7 +107,11 @@ type Method = keyof ExtensionMethods;
 export function serve(ext: Extension): void {
   const write = (msg: unknown) => process.stdout.write(`${JSON.stringify(msg)}\n`);
   const notify = <N extends keyof ExtensionNotices>(method: N, params: ExtensionNotices[N]) => write({ jsonrpc: '2.0', method, params });
-  const save: Save = (secrets, status) => notify('secrets.update', { secrets, status });
+  // What a request saves goes to the account it named, if it named one.
+  const saver =
+    (account: unknown, key?: string): Save =>
+    (secrets, status) =>
+      notify('secrets.update', { secrets, status, ...(typeof account === 'string' ? { account } : {}), ...(key ? { key } : {}) });
   const streams = new Map<string, AbortController>();
   const downloads = new Map<string, AbortController>();
   let signingIn: AbortController | undefined;
@@ -100,7 +119,7 @@ export function serve(ext: Extension): void {
   const handlers: { [M in Method]: (params: any) => Promise<ExtensionMethods[M]['result']> } = {
     initialize: async () => ({ protocol: EXTENSION_PROTOCOL }),
     'account.status': async (p) => (ext.status ? ext.status({ secrets: p.secrets ?? {} }) : { configured: true }),
-    'models.list': async (p) => ({ models: await ext.models({ secrets: p.secrets ?? {}, save }) }),
+    'models.list': async (p) => ({ models: await ext.models({ secrets: p.secrets ?? {}, save: saver(p.account) }) }),
     'chat.stream': async (p: StreamParams) => {
       const ctrl = new AbortController();
       streams.set(p.id, ctrl);
@@ -120,7 +139,7 @@ export function serve(ext: Extension): void {
             if (text) notify('chat.reasoning', { id: p.id, text });
           },
           usage: (usage, costUsd, model) => notify('chat.usage', { id: p.id, usage, costUsd, model }),
-          save,
+          save: saver(p.account),
         });
         if (ctrl.signal.aborted) throw new ExtensionError('Stopped.', 'aborted');
         return {};
@@ -141,6 +160,7 @@ export function serve(ext: Extension): void {
         ext
           .signIn!({
             secrets: p.secrets ?? {},
+            add: p.add === true,
             signal: ctrl.signal,
             open: (url) => {
               opened = true;
@@ -148,8 +168,8 @@ export function serve(ext: Extension): void {
             },
           })
           .then(
-            ({ secrets, status }) => {
-              save(secrets, status);
+            ({ secrets, status, key }) => {
+              saver(p.account, typeof key === 'string' ? key : undefined)(secrets, status);
               if (opened) notify('signin.finished', { ok: true });
               else reject(new ExtensionError('The sign-in finished without a page to open.'));
             },

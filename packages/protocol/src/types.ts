@@ -131,8 +131,8 @@ export interface UsageSummary {
 export type ExtensionAuth =
   /** With an API key, made at `keyUrl`. */
   | { type: 'apiKey'; keyUrl?: string }
-  /** By signing in in the browser. */
-  | { type: 'signin'; label: string }
+  /** By signing in in the browser; with `multipleAccounts`, to several accounts, one of them in use at a time. */
+  | { type: 'signin'; label: string; multipleAccounts?: boolean }
   /** Nothing to set up, as for models on this computer. */
   | { type: 'none' };
 
@@ -170,7 +170,22 @@ export interface ExtensionInfo {
   local: boolean;
   /** A newer version in the catalog, for one installed from it. */
   update?: string;
+  /** The account in use. */
   status: AccountStatus;
+  /** For an extension that takes several accounts: every account signed in to it, in a steady order. */
+  accounts?: AccountEntry[];
+}
+
+/** One of the accounts of an extension that takes several. Never holds keys or tokens. */
+export interface AccountEntry {
+  /** Names it in `login.start`, `logout` and `accounts.use`. */
+  id: string;
+  /** The account, such as an e-mail address. */
+  account?: string;
+  configured: boolean;
+  detail?: string;
+  /** The one replies are written with. */
+  active: boolean;
 }
 
 /** An extension in the catalog, as apps see it. */

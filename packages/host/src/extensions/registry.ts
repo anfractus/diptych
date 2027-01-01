@@ -7,6 +7,7 @@ import {
   catalogEntry,
   compareVersions,
   shortName,
+  type AccountEntry,
   type AccountStatus,
   type Catalog,
   type CatalogIndex,
@@ -19,7 +20,7 @@ import {
   type Usage,
 } from '@diptych/protocol';
 import { wireMessages } from '../core/parts.js';
-import { ProviderError, type Credentials, type StreamEvent, type StreamRequest } from '../core/types.js';
+import { ProviderError, type Credentials, type ExtensionSecrets, type SavedAccount, type StreamEvent, type StreamRequest } from '../core/types.js';
 import { catalogAddress, downloadEntry, fetchCatalog } from './catalog.js';
 import { cleanLine, cleanStream } from './clean.js';
 import { copyIn, folderOf, moveIn, readInstalled, readManifest, removeFolders, writeInstalled, type Loaded } from './installed.js';
@@ -73,6 +74,15 @@ interface Stream {
   push(ev: StreamEvent): void;
 }
 
+/** The account kept before an extension took several has this id. */
+const FIRST_ACCOUNT = 'first';
+/** How apps name one of an extension's accounts. */
+export const ACCOUNT_ID = /^[a-z0-9]{1,32}$/;
+const newAccountId = () => randomBytes(6).toString('hex');
+
+/** Whether apps list an account: one that can chat, or one to sign in to again. */
+const listed = (a: SavedAccount): boolean => a.status?.configured === true || Boolean(a.status?.account);
+
 const count = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0);
 
 function cleanStatus(v: unknown): AccountStatus {
@@ -85,6 +95,13 @@ function cleanStatus(v: unknown): AccountStatus {
   if (detail) out.detail = detail;
   if (/^https?:\/\//.test(link)) out.link = link;
   return out;
+}
+
+/** Secrets an extension sent, if they can be kept. */
+function checkSecrets(v: unknown): Secrets {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ProviderError('The extension sent secrets that cannot be kept.', 'bad_secrets');
+  if (JSON.stringify(v).length > MAX_SECRETS) throw new ProviderError('The extension sent secrets that are too large to keep.', 'bad_secrets');
+  return v as Secrets;
 }
 
 function cleanUsage(v: unknown): Usage {
@@ -147,7 +164,8 @@ export class Extensions {
   private models = new Map<string, ModelInfo[]>();
   private streams = new Map<string, Stream>();
   private idleTimer: NodeJS.Timeout;
-  private signin?: { id: string; timer: NodeJS.Timeout; saveError?: string };
+  /** A sign-in in progress; for an extension that takes several accounts, the account it is for, and the one it ended up with. */
+  private signin?: { id: string; timer: NodeJS.Timeout; saveError?: string; account?: string; landed?: string };
   private catalog?: { index: CatalogIndex; at: number };
   private catalogReading?: Promise<CatalogIndex>;
   private installing = new Set<string>();
@@ -208,6 +226,7 @@ export class Extensions {
         local: l.source === 'local',
         ...(this.updates.has(l.id) ? { update: this.updates.get(l.id) } : {}),
         status: this.status(l),
+        ...(this.many(l) ? { accounts: this.accountsOf(l.id) } : {}),
       };
     });
   }
@@ -312,7 +331,7 @@ export class Extensions {
     let asking = this.checking.get(id);
     if (!asking) {
       asking = this.proc(l)
-        .request('account.status', { secrets: this.secrets(id) }, { timeoutMs: STATUS_MS })
+        .request('account.status', this.asking(id), { timeoutMs: STATUS_MS })
         .then(cleanStatus, (err: Error) => ({ configured: false, detail: cleanLine(err?.message, 300) || `${l.manifest.name} is not ready.` }))
         .then((next) => {
           const before = JSON.stringify(this.status(l));
@@ -350,7 +369,7 @@ export class Extensions {
   async listModels(id: string): Promise<ModelInfo[]> {
     const l = this.need(id);
     const res = await this.proc(l)
-      .request('models.list', { secrets: this.secrets(id) })
+      .request('models.list', this.asking(id))
       .catch((err) => {
         this.recheck(l);
         throw err;
@@ -414,7 +433,7 @@ export class Extensions {
         'chat.stream',
         {
           id: sid,
-          secrets: this.secrets(id),
+          ...this.asking(id),
           model: req.model,
           messages: wireMessages(req.messages, images),
           system: req.system,
@@ -449,7 +468,7 @@ export class Extensions {
   /** The models an extension can download, with the downloads in progress. */
   async library(id: string): Promise<Library> {
     const l = this.needDownloads(id);
-    const res = await this.proc(l).request('models.library', { secrets: this.secrets(id) });
+    const res = await this.proc(l).request('models.library', this.asking(id));
     const seen = new Set<string>();
     const models: LibraryModel[] = [];
     for (const v of Array.isArray(res?.models) ? res.models.slice(0, MAX_LIBRARY) : []) {
@@ -481,7 +500,7 @@ export class Extensions {
     this.deps.busyChanged?.();
     this.sendProgress(d);
     this.proc(l)
-      .request('models.download', { id: d.sid, model: name, secrets: this.secrets(id) }, { timeoutMs: 0 })
+      .request('models.download', { id: d.sid, model: name, ...this.asking(id) }, { timeoutMs: 0 })
       .then(
         (result) => {
           const chatModel = result?.chatModel ?? name;
@@ -508,7 +527,7 @@ export class Extensions {
     const l = this.needDownloads(id);
     const name = modelName(model);
     if (this.downloads.has(`${id}\n${name}`)) throw new ProviderError('That model is downloading. Stop the download first.', 'busy');
-    await this.proc(l).request('models.remove', { model: name, secrets: this.secrets(id) });
+    await this.proc(l).request('models.remove', { model: name, ...this.asking(id) });
     this.models.delete(id);
     return this.library(id);
   }
@@ -553,15 +572,34 @@ export class Extensions {
     this.keep(id, { apiKey }, undefined);
   }
 
-  async signIn(id: string): Promise<{ url: string }> {
+  /**
+   * Starts signing in. For an extension that takes several accounts: to the one
+   * in use, to `account` again, or with `add` to another one, which is put in use.
+   */
+  async signIn(id: string, opts: { account?: string; add?: boolean } = {}): Promise<{ url: string }> {
     const l = this.need(id);
     if (l.manifest.provider.auth.type !== 'signin') throw new ProviderError(`${l.manifest.name} has no sign-in.`, 'no_signin');
+    let params: { secrets: Secrets; account?: string; add?: boolean };
+    if (!this.many(l)) {
+      if (opts.account !== undefined || opts.add) throw new ProviderError(`${l.manifest.name} takes one account.`, 'one_account');
+      params = { secrets: this.secrets(id) };
+    } else {
+      const list = this.kept(id);
+      if (opts.account !== undefined) {
+        const a = list.find((x) => x.account === opts.account && listed(x));
+        if (!a) throw new ProviderError('That account is not signed in here.', 'no_account');
+        params = { secrets: a.secrets, account: a.account };
+      } else if (opts.add && list.some(listed)) {
+        // The secrets of the account in use go along for what is kept for this computer.
+        params = { secrets: list[0].secrets, account: newAccountId(), add: true };
+      } else params = { secrets: list[0]?.secrets ?? {}, account: list[0]?.account ?? newAccountId() };
+    }
     if (this.signin && this.signin.id !== id) await this.cancelSignIn();
     this.endSignIn();
     // The extension gives up after a few minutes; so does the service, a little later.
-    this.signin = { id, timer: setTimeout(() => this.endSignIn(), 6 * 60 * 1000) };
+    this.signin = { id, timer: setTimeout(() => this.endSignIn(), 6 * 60 * 1000), account: params.account };
     try {
-      const res = await this.proc(l).request('signin.start', { secrets: this.secrets(id) }, { timeoutMs: 30_000 });
+      const res = await this.proc(l).request('signin.start', params, { timeoutMs: 30_000 });
       return { url: signInUrl(res?.url, l.manifest.name) };
     } catch (err) {
       this.endSignIn();
@@ -576,12 +614,49 @@ export class Extensions {
     await proc?.request('signin.cancel', {}, { timeoutMs: 5000 }).catch(() => undefined);
   }
 
-  async signOut(id: string): Promise<{ revoked: boolean }> {
+  /**
+   * Signs out of the account in use, or of `account`. An extension that takes
+   * several accounts forgets it, unless it is the last one; another one that can
+   * chat takes the place of the one in use.
+   */
+  async signOut(id: string, account?: string): Promise<{ revoked: boolean }> {
     const l = this.need(id);
     if (l.manifest.provider.auth.type !== 'signin') throw new ProviderError(`${l.manifest.name} has no sign-in.`, 'no_signin');
-    const res = await this.proc(l).request('signout', { secrets: this.secrets(id) });
-    this.keep(id, res?.secrets, res?.status);
+    if (!this.many(l)) {
+      if (account !== undefined) throw new ProviderError(`${l.manifest.name} takes one account.`, 'one_account');
+      const res = await this.proc(l).request('signout', { secrets: this.secrets(id) });
+      this.keep(id, res?.secrets, res?.status);
+      return { revoked: res?.revoked === true };
+    }
+    const a = account === undefined ? this.kept(id)[0] : this.kept(id).find((x) => x.account === account && listed(x));
+    if (account !== undefined && !a) throw new ProviderError('That account is not signed in here.', 'no_account');
+    const res = await this.proc(l).request('signout', a ? { secrets: a.secrets, account: a.account } : { secrets: {} });
+    const secrets = checkSecrets(res?.secrets);
+    const status = res?.status === undefined ? undefined : cleanStatus(res.status);
+    // Read again: accounts may have changed while it was signing out.
+    const list = this.kept(id);
+    const at = a ? list.findIndex((x) => x.account === a.account) : -1;
+    if (at >= 0) {
+      if (list.length > 1) {
+        list.splice(at, 1);
+        const ready = list.findIndex((x) => x.status?.configured === true);
+        if (at === 0 && ready > 0) list.unshift(...list.splice(ready, 1));
+      } else list[0] = { account: list[0].account, secrets, ...(status ? { status } : {}) };
+      this.keepAll(id, list);
+    }
     return { revoked: res?.revoked === true };
+  }
+
+  /** Puts another of the accounts of an extension that takes several in use. */
+  useAccount(id: string, account: string): void {
+    const l = this.need(id);
+    if (!this.many(l)) throw new ProviderError(`${l.manifest.name} takes one account.`, 'one_account');
+    const list = this.kept(id);
+    const at = list.findIndex((a) => a.account === account && listed(a));
+    if (at < 0) throw new ProviderError('That account is not signed in here.', 'no_account');
+    if (at === 0) return;
+    list.unshift(...list.splice(at, 1));
+    this.keepAll(id, list);
   }
 
   /** Adds an extension from a folder, as it is. */
@@ -643,12 +718,92 @@ export class Extensions {
     return this.deps.creds().extensions?.[id]?.secrets ?? {};
   }
 
+  /** Whether an extension takes several accounts. */
+  private many(l: Loaded): boolean {
+    const a = l.manifest.provider.auth;
+    return a.type === 'signin' && a.multipleAccounts === true;
+  }
+
+  /** What a request carries: the secrets in use, and for an extension that takes several accounts, whose they are. */
+  private asking(id: string): { secrets: Secrets; account?: string } {
+    const e = this.deps.creds().extensions?.[id];
+    const l = this.find(id);
+    if (!e?.secrets || !l || !this.many(l)) return { secrets: e?.secrets ?? {} };
+    return { secrets: e.secrets, account: e.account ?? FIRST_ACCOUNT };
+  }
+
+  /** The accounts kept for an extension that takes several, the one in use first. */
+  private kept(id: string): SavedAccount[] {
+    const e = this.deps.creds().extensions?.[id];
+    const list: SavedAccount[] = [];
+    if (e?.secrets) list.push({ account: e.account ?? FIRST_ACCOUNT, ...(e.key ? { key: e.key } : {}), secrets: e.secrets, ...(e.status ? { status: cleanStatus(e.status) } : {}) });
+    for (const o of Array.isArray(e?.others) ? e.others : []) {
+      if (!o || typeof o.account !== 'string' || !o.secrets || typeof o.secrets !== 'object' || list.some((x) => x.account === o.account)) continue;
+      list.push({ account: o.account, ...(typeof o.key === 'string' ? { key: o.key } : {}), secrets: o.secrets, ...(o.status ? { status: cleanStatus(o.status) } : {}) });
+    }
+    return list;
+  }
+
+  /** The accounts apps list for an extension that takes several, in a steady order. */
+  private accountsOf(id: string): AccountEntry[] {
+    return this.kept(id)
+      .map((a, i) => ({ a, active: i === 0 }))
+      .filter(({ a }) => listed(a))
+      .map(({ a, active }): AccountEntry => ({
+        id: a.account,
+        ...(a.status?.account ? { account: a.status.account } : {}),
+        configured: a.status?.configured === true,
+        ...(a.status?.detail ? { detail: a.status.detail } : {}),
+        active,
+      }))
+      .sort((x, y) => (x.account ?? '').localeCompare(y.account ?? '') || x.id.localeCompare(y.id));
+  }
+
+  /** Keeps the accounts of an extension that takes several, the one in use first. */
+  private keepAll(id: string, list: SavedAccount[]): void {
+    const [use, ...others] = list;
+    const entry: ExtensionSecrets = use
+      ? { secrets: use.secrets, ...(use.status ? { status: use.status } : {}), account: use.account, ...(use.key ? { key: use.key } : {}), ...(others.length ? { others } : {}) }
+      : {};
+    const c = this.deps.creds();
+    this.deps.saveCreds({ ...c, extensions: { ...c.extensions, [id]: entry } });
+    this.models.delete(id);
+    this.deps.changed();
+  }
+
+  /**
+   * New secrets from an extension that takes several accounts, kept with the
+   * account they are for. Those of a sign-in to another account add it, in use,
+   * or replace the account with the same key; those for an account signed out
+   * since are dropped.
+   */
+  private keepFor(id: string, p: Record<string, unknown>): void {
+    const secrets = checkSecrets(p.secrets);
+    const status = p.status === undefined ? undefined : cleanStatus(p.status);
+    const key = typeof p.key === 'string' && p.key.length > 0 && p.key.length <= 200 ? p.key : undefined;
+    const account = typeof p.account === 'string' ? p.account : undefined;
+    const s = this.signin?.id === id ? this.signin : undefined;
+    const list = this.kept(id);
+    const at = account === undefined ? (list.length ? 0 : -1) : list.findIndex((a) => a.account === account);
+    const fresh = (name: string): SavedAccount => ({ account: name, ...(key ? { key } : {}), secrets, ...(status ? { status } : {}) });
+    if (at >= 0) {
+      list[at] = { ...list[at], secrets, ...(status ? { status } : {}), ...(key ? { key } : {}) };
+      if (s?.account === list[at].account) s.landed = list[at].account;
+    } else if (account !== undefined && s?.account === account) {
+      const same = key ? list.findIndex((a) => a.key === key) : -1;
+      const next = fresh(same >= 0 ? list[same].account : account);
+      if (same >= 0) list.splice(same, 1);
+      list.unshift(next);
+      s.landed = next.account;
+    } else if (account === undefined) list.push(fresh(FIRST_ACCOUNT));
+    else return;
+    this.keepAll(id, list);
+  }
+
   /** Keeps an extension's new secrets and status. */
   private keep(id: string, secrets: unknown, status: unknown): void {
-    if (!secrets || typeof secrets !== 'object' || Array.isArray(secrets)) throw new ProviderError('The extension sent secrets that cannot be kept.', 'bad_secrets');
-    if (JSON.stringify(secrets).length > MAX_SECRETS) throw new ProviderError('The extension sent secrets that are too large to keep.', 'bad_secrets');
     const c = this.deps.creds();
-    const entry = { secrets: secrets as Secrets, ...(status === undefined ? {} : { status: cleanStatus(status) }) };
+    const entry = { secrets: checkSecrets(secrets), ...(status === undefined ? {} : { status: cleanStatus(status) }) };
     this.deps.saveCreds({ ...c, extensions: { ...c.extensions, [id]: entry } });
     this.models.delete(id);
     this.deps.changed();
@@ -705,7 +860,9 @@ export class Extensions {
     }
     if (method === 'secrets.update') {
       try {
-        this.keep(id, p.secrets, p.status);
+        const l = this.find(id);
+        if (l && this.many(l)) this.keepFor(id, p);
+        else this.keep(id, p.secrets, p.status);
       } catch {
         const message = 'Could not save the updated sign-in securely. Check your credential store and sign in again.';
         if (this.signin?.id === id) this.signin.saveError = message;
@@ -714,10 +871,10 @@ export class Extensions {
       return;
     }
     if (method === 'signin.finished' && this.signin?.id === id) {
-      const saveError = this.signin.saveError;
+      const { saveError, landed } = this.signin;
       this.endSignIn();
       const l = this.find(id);
-      const account = l ? this.status(l).account : undefined;
+      const account = !l ? undefined : this.many(l) ? this.kept(id).find((a) => a.account === landed)?.status?.account : this.status(l).account;
       const message = cleanLine(p.message, 500) || undefined;
       this.deps.signinFinished(id, p.ok === true && !saveError, saveError ?? message, account);
     }

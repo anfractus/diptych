@@ -25,7 +25,7 @@ import {
 import { loadCredentials, loadSettings, saveCredentials, saveSettings, takeStoreWarnings } from '../core/store.js';
 import type { Credentials, ProviderId, StoredSettings } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { Extensions } from '../extensions/registry.js';
+import { ACCOUNT_ID, Extensions } from '../extensions/registry.js';
 import { CHAT_ID, Chats } from './chats.js';
 import { checkFiles, MAX_BASE64 } from '../core/files.js';
 import { errorLocation, log, rotateLog } from './log.js';
@@ -79,6 +79,13 @@ function attachmentInputs(v: unknown): AttachmentInput[] {
     const o = obj(f);
     return { name: str(o.name, 'name', 1000), type: str(o.type, 'type', 200), data: str(o.data, 'data', MAX_BASE64) };
   });
+}
+
+/** One of an extension's accounts, if one is named. */
+function accountId(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !ACCOUNT_ID.test(v)) throw invalid('Invalid account.');
+  return v;
 }
 
 function extensionId(v: unknown): string {
@@ -504,7 +511,11 @@ export class ChatService {
       return {};
     },
     'login.start': async (p) => {
-      const url = this.extensions.signIn(extensionId(obj(p).extension));
+      const o = obj(p);
+      const account = accountId(o.account);
+      if (o.add !== undefined && typeof o.add !== 'boolean') throw invalid('Invalid add.');
+      if (account !== undefined && o.add === true) throw invalid('Give an account or add, not both.');
+      const url = this.extensions.signIn(extensionId(o.extension), { account, add: o.add === true });
       this.checkIdle();
       return url.finally(() => this.checkIdle());
     },
@@ -512,7 +523,17 @@ export class ChatService {
       await this.extensions.cancelSignIn();
       return {};
     },
-    logout: (p) => this.extensions.signOut(extensionId(obj(p).extension)),
+    logout: (p) => {
+      const o = obj(p);
+      return this.extensions.signOut(extensionId(o.extension), accountId(o.account));
+    },
+    'accounts.use': (p) => {
+      const o = obj(p);
+      const account = accountId(o.account);
+      if (account === undefined) throw invalid('Invalid account.');
+      this.extensions.useAccount(extensionId(o.extension), account);
+      return {};
+    },
     'service.status': (): ServiceStatus => ({
       protocol: PROTOCOL,
       version: this.opts.version,

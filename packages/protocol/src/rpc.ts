@@ -131,10 +131,17 @@ export interface Methods {
   'chat.delete': { params: { id: string }; result: Empty };
   /** Tokens, replies and costs by day and model, counted from saved chats. Carries no text. */
   'usage.summary': { params: Empty; result: UsageSummary };
-  /** Starts signing in with an extension. The app opens the returned address in the browser. */
-  'login.start': { params: { extension: string }; result: { url: string } };
+  /**
+   * Starts signing in with an extension. The app opens the returned address in the browser.
+   * For an extension that takes several accounts: `account` signs in to that one again,
+   * `add` to another one, which is put in use.
+   */
+  'login.start': { params: { extension: string; account?: string; add?: boolean }; result: { url: string } };
   'login.cancel': { params: Empty; result: Empty };
-  logout: { params: { extension: string }; result: { revoked: boolean } };
+  /** Signs out of the account in use, or of `account`. An extension that takes several forgets that account. */
+  logout: { params: { extension: string; account?: string }; result: { revoked: boolean } };
+  /** Puts another of an extension's accounts in use. */
+  'accounts.use': { params: { extension: string; account: string }; result: Empty };
   'service.status': { params: Empty; result: ServiceStatus };
   /** Stops replies in progress (they are saved) and shuts the service down. */
   'service.stop': { params: Empty; result: Empty };
