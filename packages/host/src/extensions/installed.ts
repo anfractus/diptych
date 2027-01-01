@@ -115,10 +115,27 @@ export function copyIn(from: string, manifest: ExtensionManifest): string {
 /** Puts a prepared folder in place as `<id>/<version>`. */
 export function moveIn(tmp: string, manifest: ExtensionManifest): string {
   const target = folderOf(manifest.id, manifest.version);
-  fs.rmSync(target, { recursive: true, force: true });
+  fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.renameSync(tmp, target);
+  renameWhenFree(tmp, target);
   return target;
+}
+
+/**
+ * Windows refuses for a moment to move a folder just written while something reads it, such as
+ * an antivirus scan: try again a few times, for about 3 seconds in all. It stays synchronous, so
+ * nothing else runs while an extension's folder is half in place.
+ */
+function renameWhenFree(from: string, to: string): void {
+  for (let wait = 50; ; wait *= 2) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(code) || wait > 1600) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
 }
 
 /** Removes the versions of an extension other than `keep`, or all of them. */
