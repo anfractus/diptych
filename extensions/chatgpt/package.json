@@ -1,6 +1,6 @@
 {
   "name": "@diptych/ext-chatgpt",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "The ChatGPT extension for Diptych",
   "license": "AGPL-3.0-only",
   "private": true,

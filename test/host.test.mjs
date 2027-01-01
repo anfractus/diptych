@@ -565,6 +565,97 @@ test('ChatGPT sign-out without the extension: the refresh token is revoked', asy
   assert.equal(r.revoked, true);
 });
 
+test('ChatGPT: several accounts, each with a registration of its own, one of them in use', async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Signed out, only the id of this computer stays.
+  const hostId = creds.extensions[CHATGPT].secrets.ext_agent_host_id;
+  assert.match(hostId, /^urn:uuid:/);
+  assert.deepEqual(creds.extensions[CHATGPT].secrets, { ext_agent_host_id: hostId });
+  const signInAs = async (person, opts) => {
+    mock.state.signInAs = person;
+    const before = signIns.length;
+    const { url } = await reg.signIn(CHATGPT, opts);
+    await browser(url);
+    for (let i = 0; i < 100 && signIns.length === before; i++) await sleep(20);
+    return { q: new URL(url).searchParams, fin: signIns.at(-1) };
+  };
+  const info = () => reg.infos().find((e) => e.id === CHATGPT);
+  const PERSONAL = { sub: 'user-123', email: 'user@example.com' };
+  const WORK = { sub: 'user-456', email: 'work@example.com' };
+  try {
+    // After signing out, the next sign-in starts over, with the same computer id.
+    const first = await signInAs(PERSONAL);
+    assert.deepEqual([first.q.get('client_id'), first.q.get('ext_agent_host_id'), first.q.get('id_token_hint')], ['dynamic_agent_client', hostId, null]);
+    assert.deepEqual(first.fin, [CHATGPT, true, undefined, 'user@example.com']);
+
+    // Another account: a registration of its own, and no hints, so the browser asks which account.
+    const work = await signInAs(WORK, { add: true });
+    assert.deepEqual(
+      [work.q.get('client_id'), work.q.get('ext_agent_host_id'), work.q.get('id_token_hint'), work.q.get('login_hint'), work.q.get('agent_name_hint')],
+      ['dynamic_agent_client', hostId, null, null, 'Diptych'],
+    );
+    assert.deepEqual(work.fin, [CHATGPT, true, undefined, 'work@example.com']);
+    const accounts = info().accounts;
+    assert.deepEqual(accounts.map((a) => [a.account, a.active, a.configured, a.detail]), [
+      ['user@example.com', false, true, 'Plan usage is on.'],
+      ['work@example.com', true, true, 'Plan usage is on.'],
+    ]);
+    const personalId = accounts[0].id;
+    const workId = accounts[1].id;
+    const kept = creds.extensions[CHATGPT];
+    const mine = kept.others[0].secrets;
+    const theirs = kept.secrets;
+    assert.notEqual(mine.client_id, theirs.client_id);
+    assert.equal(mine.ext_agent_host_id, hostId);
+    assert.equal(theirs.ext_agent_host_id, hostId);
+    // Apps see neither tokens nor registrations.
+    const shown = JSON.stringify(reg.infos());
+    for (const s of [mine.access_token, theirs.access_token, mine.client_id, theirs.client_id]) assert.ok(!shown.includes(s));
+
+    // Replies go with the account in use.
+    await collect(chat(CHATGPT, req({ model: 'gpt-6.2-sol' })));
+    assert.equal(mock.state.lastResponsesAuth, `Bearer ${theirs.access_token}`);
+    reg.useAccount(CHATGPT, personalId);
+    await collect(chat(CHATGPT, req({ model: 'gpt-6.2-sol' })));
+    assert.equal(mock.state.lastResponsesAuth, `Bearer ${mine.access_token}`);
+
+    // Signing in again to an account not in use: its own registration, with hints; the one in use stays.
+    const again = await signInAs(WORK, { account: workId });
+    assert.equal(again.q.get('client_id'), theirs.client_id);
+    assert.ok(again.q.get('id_token_hint'));
+    assert.deepEqual(again.fin, [CHATGPT, true, undefined, 'work@example.com']);
+    assert.deepEqual(info().accounts.map((a) => [a.id, a.active]), [[personalId, true], [workId, false]]);
+    // Someone else in the browser there is turned away, and nothing changes.
+    const wrong = await signInAs({ sub: 'user-789', email: 'other@example.com' }, { account: workId });
+    assert.equal(wrong.fin[1], false);
+    assert.match(wrong.fin[2], /different ChatGPT account\. To use it as well, add it as another account\./);
+    assert.equal(info().accounts.length, 2);
+
+    // Two accounts refreshing at once each get their own tokens.
+    const [a, b] = [creds.extensions[CHATGPT].secrets, creds.extensions[CHATGPT].others[0].secrets];
+    const [fa, fb] = await Promise.all([siwc.ensureFresh({ ...a, expires_at: 1 }, () => {}), siwc.ensureFresh({ ...b, expires_at: 1 }, () => {})]);
+    assert.deepEqual([fa.client_id, fb.client_id], [a.client_id, b.client_id]);
+    assert.notEqual(fa.access_token, fb.access_token);
+
+    // Signing out of the one in use: the other one takes its place.
+    const personalClient = creds.extensions[CHATGPT].secrets.client_id;
+    assert.deepEqual(await reg.signOut(CHATGPT), { revoked: true });
+    assert.equal(mock.state.revoked.at(-1).client_id, personalClient);
+    assert.deepEqual(info().accounts.map((x) => [x.account, x.active]), [['work@example.com', true]]);
+
+    // A session that ended stays in the list, to sign in to again; signing out forgets it.
+    const e = creds.extensions[CHATGPT];
+    creds = { ...creds, extensions: { ...creds.extensions, [CHATGPT]: { ...e, secrets: { ...e.secrets, expires_at: 1, refresh_token: 'rt_gone' } } } };
+    await assert.rejects(collect(chat(CHATGPT, req({ model: 'gpt-6.2-sol' }))), /session ended/);
+    assert.deepEqual(info().accounts, [{ id: workId, account: 'work@example.com', configured: false, detail: 'Your ChatGPT session ended. Sign in again.', active: true }]);
+    assert.deepEqual(await reg.signOut(CHATGPT, workId), { revoked: true });
+    assert.deepEqual(info().accounts, []);
+    assert.deepEqual(creds.extensions[CHATGPT].secrets, { ext_agent_host_id: hostId });
+  } finally {
+    mock.state.signInAs = null;
+  }
+});
+
 // ---------- OpenAI ----------
 
 test('OpenAI API key: only chat models are listed', async () => {

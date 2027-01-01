@@ -490,6 +490,51 @@ test('Service: Sign in with ChatGPT runs in the service and keeps the tokens the
   assert.equal(after.status.configured, false);
 });
 
+test('Service: several ChatGPT accounts, one of them in use, put in use from any app', async () => {
+  const a = await connect();
+  const b = await connect();
+  const seen = record(a);
+  const heard = record(b);
+  const finished = () => seen.filter((e) => e.method === 'login.finished').length;
+  const signIn = async (params, person) => {
+    mock.state.signInAs = person;
+    const before = finished();
+    const { url } = await a.call('login.start', { extension: CHATGPT, ...params });
+    const r = await fetch(url, { redirect: 'manual' });
+    await fetch(r.headers.get('location'));
+    await until(() => finished() > before);
+    return seen.filter((e) => e.method === 'login.finished').at(-1).params;
+  };
+  const accounts = async () => (await a.call('state.get', {})).extensions.find((e) => e.id === CHATGPT).accounts;
+  try {
+    assert.deepEqual(await signIn({}, { sub: 'user-123', email: 'user@example.com' }), { extension: CHATGPT, ok: true, account: 'user@example.com' });
+    assert.deepEqual(await signIn({ add: true }, { sub: 'user-456', email: 'work@example.com' }), { extension: CHATGPT, ok: true, account: 'work@example.com' });
+    const [personal, work] = await accounts();
+    assert.deepEqual([personal.account, personal.active, work.account, work.active], ['user@example.com', false, 'work@example.com', true]);
+    assert.equal((await a.call('state.get', {})).extensions.find((e) => e.id === CHATGPT).status.account, 'work@example.com');
+
+    // Put in use from one app, every app hears of it.
+    assert.deepEqual(await a.call('accounts.use', { extension: CHATGPT, account: personal.id }), {});
+    const told = await until(() => heard.findLast((e) => e.method === 'extensions.updated' && e.params.extensions.find((x) => x.id === CHATGPT)?.status.account === 'user@example.com'));
+    assert.ok(told.params.extensions.find((x) => x.id === CHATGPT).accounts.find((x) => x.id === personal.id).active);
+    await assert.rejects(a.call('accounts.use', { extension: CHATGPT, account: 'nope' }), /not signed in here/);
+
+    // Signing out of one that is not in use forgets it; the one in use stays.
+    assert.deepEqual(await a.call('logout', { extension: CHATGPT, account: work.id }), { revoked: true });
+    assert.deepEqual((await accounts()).map((x) => [x.account, x.active]), [['user@example.com', true]]);
+    assert.deepEqual(await a.call('logout', { extension: CHATGPT }), { revoked: true });
+    assert.deepEqual(await accounts(), []);
+
+    // Neither tokens nor registrations reached an app.
+    const rec = JSON.parse(fs.readFileSync(path.join(home, 'credentials.json'), 'utf8')).extensions[CHATGPT];
+    assert.deepEqual(Object.keys(rec.secrets), ['ext_agent_host_id']);
+    const traffic = JSON.stringify([...seen, ...heard]);
+    assert.ok(!/at_[0-9a-f]{12}|rt_[0-9a-f]{12}|oaiapp_/.test(traffic));
+  } finally {
+    mock.state.signInAs = null;
+  }
+});
+
 test('Service: Ollama says whether it runs, and downloads models with progress for every app', async () => {
   const client = await connect();
   const events = record(client);

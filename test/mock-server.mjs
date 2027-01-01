@@ -33,7 +33,7 @@ function ollamaState() {
 export async function startMock({ port = 0, delayMs = 15 } = {}) {
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: 'RS256', use: 'sig' };
-  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, lastGeminiBody: null, tokenRequests: [], ollama: ollamaState() };
+  const state = { codes: new Map(), refresh: new Map(), revoked: [], lastDeepSeekBody: null, lastResponsesBody: null, lastClaudeBody: null, lastClaudeBeta: null, lastGeminiBody: null, tokenRequests: [], ollama: ollamaState(), signInAs: null, lastResponsesAuth: null };
   state.local = {
     llamacpp: { down: false, auth: false, empty: false, last: null },
     lmstudio: { down: false, auth: false, empty: false, last: null },
@@ -49,12 +49,14 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
       req.on('end', () => resolve(d));
     });
 
-  async function issueTokens(clientId, nonce, sub = 'user-123') {
-    const idToken = await new SignJWT({ nonce, email: 'user@example.com' })
+  /** Who signs in in the "browser": the one in state.signInAs, if set. */
+  const PERSON = { sub: 'user-123', email: 'user@example.com' };
+  async function issueTokens(clientId, nonce, person = PERSON) {
+    const idToken = await new SignJWT({ nonce, email: person.email })
       .setProtectedHeader({ alg: 'RS256', kid: 'test' })
       .setIssuer(`${base}/auth`)
       .setAudience(clientId)
-      .setSubject(sub)
+      .setSubject(person.sub)
       .setIssuedAt()
       .setExpirationTime('1h')
       .sign(privateKey);
@@ -168,7 +170,7 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
       }
       const code = `code_${randomBytes(4).toString('hex')}`;
       const clientId = q.get('client_id') === 'dynamic_agent_client' ? `oaiapp_${randomBytes(4).toString('hex')}` : q.get('client_id');
-      state.codes.set(code, { clientId, challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), nonce: q.get('nonce'), q: Object.fromEntries(q) });
+      state.codes.set(code, { clientId, challenge: q.get('code_challenge'), redirect: q.get('redirect_uri'), nonce: q.get('nonce'), q: Object.fromEntries(q), person: state.signInAs ?? PERSON });
       const cb = new URL(q.get('redirect_uri'));
       cb.searchParams.set('code', code);
       cb.searchParams.set('state', q.get('state'));
@@ -190,7 +192,7 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
         }
         state.codes.delete(body.code);
         res.writeHead(200);
-        return res.end(JSON.stringify(await issueTokens(c.clientId, c.nonce)));
+        return res.end(JSON.stringify(await issueTokens(c.clientId, c.nonce, c.person)));
       }
       if (body.grant_type === 'refresh_token') {
         if (state.refresh.get(body.refresh_token) !== body.client_id) {
@@ -262,6 +264,7 @@ export async function startMock({ port = 0, delayMs = 15 } = {}) {
     if (p === '/v1/responses' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       state.lastResponsesBody = body;
+      state.lastResponsesAuth = req.headers.authorization ?? null;
       if (body.store !== false || body.stream !== true) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: { code: 'subscription_sharing_unsupported_capability', message: 'store/stream', param: 'store' } }));

@@ -235,7 +235,7 @@ export async function login(opts: LoginOptions): Promise<ChatGptRecord> {
     if (!t.id_token || !t.access_token) throw new ExtensionError('OpenAI returned incomplete tokens.');
     const identity = await validateIdToken(t.id_token, clientId, nonce);
     if (reauth && opts.existing?.sub && opts.existing.sub !== identity.sub) {
-      throw new ExtensionError('You signed in with a different ChatGPT account. Sign out first with /logout chatgpt.');
+      throw new ExtensionError('You signed in with a different ChatGPT account. To use it as well, add it as another account.');
     }
     const scopes = String(t.scope ?? cb.scope ?? '').split(/\s+/).filter(Boolean);
     const now = Date.now();
@@ -260,15 +260,17 @@ export async function login(opts: LoginOptions): Promise<ChatGptRecord> {
   }
 }
 
-let refreshing: Promise<ChatGptRecord> | undefined;
+/** Refreshes in progress, by registration: each account refreshes on its own, one refresh at a time. */
+const refreshing = new Map<string, Promise<ChatGptRecord>>();
 
-/** Refreshes the access token when it is about to expire. Only one refresh runs at a time. */
+/** Refreshes the access token when it is about to expire. Only one refresh of an account runs at a time. */
 export async function ensureFresh(rec: ChatGptRecord, save: (r: ChatGptRecord) => void): Promise<ChatGptRecord> {
   if (!rec.access_token) throw new ExtensionError('No ChatGPT session. Sign in with /login chatgpt.', 'not_signed_in');
   if (!rec.expires_at || rec.expires_at - 60_000 > Date.now()) return rec;
   if (!rec.refresh_token) throw new ExtensionError('Your ChatGPT session expired. Sign in again with /login chatgpt.', 'expired');
-  if (!refreshing) {
-    refreshing = (async () => {
+  let pending = refreshing.get(rec.client_id);
+  if (!pending) {
+    pending = (async () => {
       const r = await postForm(TOKEN_URL, {
         grant_type: 'refresh_token',
         client_id: rec.client_id,
@@ -301,10 +303,11 @@ export async function ensureFresh(rec: ChatGptRecord, save: (r: ChatGptRecord) =
       save(next);
       return next;
     })().finally(() => {
-      refreshing = undefined;
+      refreshing.delete(rec.client_id);
     });
+    refreshing.set(rec.client_id, pending);
   }
-  return refreshing;
+  return pending;
 }
 
 /** Revokes the refresh token. Local tokens are cleared even if revocation isn't confirmed. */
