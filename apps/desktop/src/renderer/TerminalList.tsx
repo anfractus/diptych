@@ -206,7 +206,7 @@ export function TerminalList(p: Props) {
               <li key={`a:${termKey(t)}`}>
                 <button type="button" className="item agent-item" onClick={() => p.onOpenTerm(refOf(t))} title={cleanText(describeActivity(a.status))}>
                   <TermDot t={t} />
-                  <span className="item-text">{cleanText(terminalName(t))}</span>
+                  <span className="item-text">{cleanText(a.name)}</span>
                   <span className="item-note agent-where">{cleanText(where)}</span>
                 </button>
               </li>

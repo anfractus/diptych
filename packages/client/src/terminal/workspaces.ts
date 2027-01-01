@@ -1,8 +1,9 @@
 // Terminals gathered by the folder they started in, and the programs that say
 // how they are doing, the ones that need the user first. No Node modules here:
 // the desktop app's window may use it too.
-import { activityOf } from './activity.js';
+import { activityOf, cleanText } from './activity.js';
 import type { ProgramState, ProgramStatus, TerminalInfo } from './core.js';
+import { terminalName } from './names.js';
 
 /** What needs the user most comes first: waiting for them, failed, finished, working, then idle. */
 export const ATTENTION: Record<ProgramState, number> = { blocked: 4, error: 3, done: 2, working: 1, idle: 0 };
@@ -24,6 +25,8 @@ export interface Workspace<T extends TerminalInfo = TerminalInfo> {
 export interface Agent<T extends TerminalInfo = TerminalInfo> {
   terminal: T;
   status: ProgramStatus;
+  /** What the list calls it (see `agentName`). */
+  name: string;
   /** The workspace's key and name. */
   workspace: string;
   workspaceName: string;
@@ -84,6 +87,17 @@ export function workspacesOf<T extends TerminalInfo>(terminals: readonly T[], ho
 }
 
 /**
+ * What the list of agents calls a terminal: the name it was given, else the
+ * program that reports (its `app`, rather than the shell it runs in), else what
+ * the terminal is called anywhere else.
+ */
+export function agentName(t: TerminalInfo, status: ProgramStatus | undefined = activityOf(t)): string {
+  if (t.name) return t.name;
+  const app = cleanText(status?.app ?? t.program_status?.find((r) => r.app)?.app ?? '');
+  return app || terminalName(t);
+}
+
+/**
  * The terminals whose programs report how they are doing, across workspaces:
  * the ones that need the user first, then the latest news.
  */
@@ -92,7 +106,7 @@ export function agentsOf<T extends TerminalInfo>(workspaces: readonly Workspace<
   for (const w of workspaces) {
     for (const t of w.terminals) {
       const status = activityOf(t);
-      if (status) out.push({ terminal: t, status, workspace: w.key, workspaceName: w.name });
+      if (status) out.push({ terminal: t, status, name: agentName(t, status), workspace: w.key, workspaceName: w.name });
     }
   }
   return out.sort((a, b) => ATTENTION[b.status.state] - ATTENTION[a.status.state] || b.status.since - a.status.since);

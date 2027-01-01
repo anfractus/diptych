@@ -21,7 +21,7 @@ import {
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
 import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/client/dist/terminal/activity.js';
-import { agentsOf, folderKey, workspacesOf } from '../packages/client/dist/terminal/workspaces.js';
+import { agentName, agentsOf, folderKey, workspacesOf } from '../packages/client/dist/terminal/workspaces.js';
 import { CoreLink, listMachines, termKey } from '../packages/client/dist/terminal/link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -308,6 +308,33 @@ test('Terminals are gathered by the folder they started in, and agents listed by
     ['6', 'idle', 'code/web'],
   ]);
   assert.deepEqual(agentsOf([{ key: 'x', name: 'x', terminals: [t('8', '/x', [{ state: 'done', since: 1 }]), t('9', '/x', [{ state: 'done', since: 4 }])] }]).map((a) => a.terminal.id), ['9', '8']);
+});
+
+test('Agents are called by the program that reports, unless their terminal was given a name', () => {
+  const shell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const t = (id, extra, records) => ({ id, argv: [shell], labels: {}, cols: 80, rows: 24, status: 'running', attached: 0, created_at: 0, cwd: '/x', program_status: records, ...extra });
+  const agents = agentsOf(workspacesOf([
+    t('1', {}, [{ state: 'working', app: 'agent', since: 5 }]),
+    t('2', { name: 'api' }, [{ state: 'working', app: 'agent', since: 4 }]),
+    t('3', { title: 'build.sh' }, [{ state: 'working', since: 3 }]),
+    t('4', {}, [{ state: 'working', app: 'helper', since: 2 }, { id: 'step', state: 'blocked', since: 1 }]),
+    t('5', {}, [{ state: 'working', app: 'a\u202eb\u0007', since: 0 }]),
+    t('6', {}, [{ state: 'working', app: '\u200b', since: -1 }]),
+  ]));
+  assert.deepEqual(agents.map((a) => [a.terminal.id, a.name]), [
+    // The record that needs the user has no app: the terminal's other record names it.
+    ['4', 'helper'],
+    // The program, not the shell it runs in.
+    ['1', 'agent'],
+    // A name given to the terminal wins.
+    ['2', 'api'],
+    // Nothing reported: as it is called anywhere else.
+    ['3', 'build.sh'],
+    // Hidden characters go; with nothing left, the terminal's own name.
+    ['5', 'ab'],
+    ['6', 'powershell'],
+  ]);
+  assert.equal(agentName(t('7', {}, [{ state: 'done', app: 'agent', since: 1 }])), 'agent');
 });
 
 test('Commands to run again are shown on one line, as they are', () => {

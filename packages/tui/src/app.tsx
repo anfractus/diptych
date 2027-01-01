@@ -1087,7 +1087,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
         out.push({ key: `__newws:${m ?? ''}`, kind: 'new-workspace', label: '+ New workspace', machine: m });
       }
       // Each agent with its workspace; two of the same name there are told apart by their id.
-      const named = agents.map((a) => ({ name: terminalName(a.terminal), where: a.terminal.machine ? `${a.workspaceName} on ${a.terminal.machine}` : a.workspaceName }));
+      const named = agents.map((a) => ({ name: a.name, where: a.terminal.machine ? `${a.workspaceName} on ${a.terminal.machine}` : a.workspaceName }));
       agents.forEach((a, i) => {
         const t = a.terminal;
         const { name, where } = named[i]!;
