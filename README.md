@@ -10,6 +10,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 
 - **Replies keep going.** Close the window in the middle of a long answer and Diptych finishes it anyway. Open Diptych again and the full reply is waiting. You can also start a new chat while another reply is still being written.
 - **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Your terminals are gathered by project, and every agent at work is listed in one place, the ones waiting for you first. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
+- **Pick up where you left off.** The terminal app and the desktop app share the same chats and terminals. Start a chat or a coding agent in your terminal, close it, and carry on in the desktop app, or the other way around.
 - **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek, the OpenAI API or Ollama as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can [write an extension](docs/extensions.md) for another model.
 - **Extensions can't look around.** Each extension runs in a process of its own that can read only its own folder: it cannot open your files, write anywhere or start programs. It gets your key with each request and never keeps it.
 - **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed. Keep a personal and a work account side by side and switch between them.
@@ -262,7 +263,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [ ] **Diptych for desktop** on Windows, macOS and Linux, with two sides: **Chat** for conversations and **Code** for terminals and coding agents
 - [x] Real shell terminals inside Diptych, powered by [diptych-core](https://github.com/Anfractus/diptych-core)
 - [x] Chats that keep running after you close the window
-- [ ] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
+- [x] Coding agents that keep running after you close the window. Start a chat in your terminal and pick it up in the desktop app
 - [x] A file tree and file viewer that follow every change, on your computer and your servers
 - [x] See what your agents changed with side-by-side diffs
 - [x] Terminals on your own servers over SSH: your agents keep running there, even while your laptop is off
