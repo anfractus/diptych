@@ -12,7 +12,7 @@ Diptych is built by [Anfractus](https://github.com/Anfractus).
 - **Your shell, right next to your chats.** Open a real terminal inside Diptych with `/terminal`. Terminals run in diptych-core, our terminal engine written in Rust, so programs in them keep running after you close Diptych, and are right where you left them when you come back. Open terminals on your own servers too, right next to the ones on your computer, and browse their files and see what changed without leaving Diptych.
 - **Only the AI you choose.** Diptych starts empty. Add Claude, ChatGPT, DeepSeek, the OpenAI API or Ollama as extensions, side by side, and press `ctrl+p` to pick another model mid-conversation. Anyone can [write an extension](docs/extensions.md) for another model.
 - **Extensions can't look around.** Each extension runs in a process of its own that can read only its own folder: it cannot open your files, write anywhere or start programs. It gets your key with each request and never keeps it.
-- **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed.
+- **Use the ChatGPT plan you already pay for.** Sign in with your ChatGPT Plus or Pro account and chat on your subscription. No API key needed. Keep a personal and a work account side by side and switch between them.
 - **Know what you spend.** Every pay-as-you-go reply shows its token count and cost, plus a running total for the chat. DeepSeek's peak and off-peak prices are applied automatically, and you can show costs in your own currency too.
 - **See the model think.** Thinking models stream their reasoning live. Fold it away with `ctrl+r`, toggle thinking with `ctrl+t`, and set the effort to low, high or max.
 - **Made for the keyboard.** A chat list, a model picker and slash commands, all reachable without touching the mouse.
@@ -80,6 +80,8 @@ Then set each one up:
 3. Back in the terminal, your ChatGPT models are ready.
 
 Plan usage is available on ChatGPT Plus and Pro, and counts toward your plan's usage limits. You can check what's left at [chatgpt.com/settings/usage](https://chatgpt.com/settings/usage). To disconnect, type `/logout chatgpt`.
+
+More than one ChatGPT account? Type `/login chatgpt` again and pick the other account in your browser. One account is in use at a time: `/accounts chatgpt` lists them, switches to another from your next message, or signs you out of one. In the desktop app, it's all in Settings → Accounts.
 
 ### OpenAI API
 
@@ -191,6 +193,7 @@ Each message supports up to eight PNG, JPEG, WebP or GIF pictures (5 MB each) an
 | `/detach <number\|all>` | Remove a pending attachment or clear the list |
 | `/key <name>` | Set an extension's API key, e.g. `/key claude` |
 | `/login <name>`, `/logout <name>` | Sign in or out, e.g. `/login chatgpt` for your ChatGPT plan |
+| `/accounts <name>` | Switch accounts, add another or sign out of one, e.g. `/accounts chatgpt` |
 | `/think [on\|off]` | Toggle thinking mode |
 | `/effort low\|high\|max` | Set the thinking effort |
 | `/system <text>` | Set a system prompt (leave empty to clear it) |
@@ -270,7 +273,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Gemini
 - [x] Images and file attachments
 - [x] Keys protected by your operating system's credential store
-- [ ] Multiple ChatGPT accounts
+- [x] Multiple ChatGPT accounts
 
 ## Development
 
