@@ -307,17 +307,31 @@ export function App() {
     api.chat.call('chat.stop', { chatId: current.id }).catch(() => undefined);
   }, [current.id]);
 
+  /** A terminal in `folder`, or the home folder, put on screen; whether it started. */
   const newTerm = useCallback(
-    async (machine: string | undefined) => {
+    async (machine: string | undefined, folder?: string): Promise<boolean> => {
       try {
-        const ref = await api.terminals.create(machine, START_SIZE.cols, START_SIZE.rows);
+        const ref = await api.terminals.create(machine, START_SIZE.cols, START_SIZE.rows, folder);
         setView({ kind: 'terminal', ref });
+        return true;
       } catch (err) {
         notify((err as Error).message, 'error');
+        return false;
       }
     },
     [notify],
   );
+  /** A folder chosen in the system's dialog, and a terminal there; whether one started. */
+  const pickFolder = useCallback(async (): Promise<boolean> => {
+    try {
+      const ref = await api.terminals.pickFolder(START_SIZE.cols, START_SIZE.rows);
+      if (ref) setView({ kind: 'terminal', ref });
+      return Boolean(ref);
+    } catch (err) {
+      notify((err as Error).message, 'error');
+      return false;
+    }
+  }, [notify]);
 
   // ---------- Extensions ----------
   const showExtensions = useCallback((id: string | null = null) => setView({ kind: 'extensions', id }), []);
@@ -590,7 +604,8 @@ export function App() {
             onNewChat={newChat}
             onOpenChat={openChat}
             onDeleteChat={deleteChat}
-            onNewTerm={(m) => void newTerm(m)}
+            onNewTerm={newTerm}
+            onPickFolder={pickFolder}
             onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
             onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
           />

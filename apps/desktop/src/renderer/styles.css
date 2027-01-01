@@ -983,6 +983,73 @@ kbd {
   color: var(--text);
 }
 
+/* Workspaces: the terminals of one folder, folded under its row */
+.item.ws-item {
+  gap: 7px;
+  padding-left: 8px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.item.ws-item svg {
+  flex: none;
+  color: var(--faint);
+}
+
+.ws-count {
+  min-width: 14px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.item.ws-term {
+  padding-left: 27px;
+}
+
+/* Asking for a new workspace's folder: the card's corners follow the field's. */
+.ws-form {
+  margin: 2px 0 6px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-xs);
+}
+
+.ws-form-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ws-form .field {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-inner);
+  font: 12px var(--mono);
+}
+
+.ws-form .icon {
+  flex: none;
+  border-radius: var(--r-inner);
+}
+
+.ws-hint {
+  margin: 5px 6px 3px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--faint);
+}
+
+/* Agents: the programs that report how they are doing, with their workspace */
+.agent-where {
+  max-width: 48%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* The foot of the sidebar: the theme, then the settings and help. */
 .side-foot {
   display: flex;

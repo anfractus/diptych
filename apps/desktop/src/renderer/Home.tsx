@@ -11,7 +11,8 @@ import type { Activity } from './ActivityBar.js';
 import { api } from './api.js';
 import { Card, percent, toneFor } from './cards.js';
 import { ChatIcon, ExtensionsIcon, FolderIcon, GearIcon, HomeIcon, NewChatIcon, PlusIcon, PulseIcon, TerminalIcon } from './icons.js';
-import { TermDot, mod } from './Sidebar.js';
+import { mod } from './Sidebar.js';
+import { TermDot } from './TerminalList.js';
 import { Bar } from './titlebar.js';
 import { between, compact, localCost, usd } from './usage.js';
 

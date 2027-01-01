@@ -1,13 +1,12 @@
 import { ProviderLogo } from './ProviderLogo.js';
 // The chosen section's list: the chats, or the terminals on every machine; the theme at the foot.
 import { useState } from 'react';
-import { WAITING_MARK, activityOf, cleanText, describeActivity } from '@diptych/client/terminal/activity.js';
-import type { Term, TermRef } from '@diptych/client/terminal/link.js';
-import { terminalName } from '@diptych/client/terminal/names.js';
+import type { TermRef } from '@diptych/client/terminal/link.js';
 import type { ChatSummary, ExtensionInfo } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, CloseIcon, FolderIcon, MoonIcon, NewChatIcon, PlusIcon, SearchIcon } from './icons.js';
+import { CloseIcon, MoonIcon, NewChatIcon, PlusIcon, SearchIcon } from './icons.js';
+import { TerminalList } from './TerminalList.js';
 import type { Theme } from './theme.js';
 
 interface Props {
@@ -31,7 +30,10 @@ interface Props {
   onNewChat: () => void;
   onOpenChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
-  onNewTerm: (machine: string | undefined) => void;
+  /** A terminal in `folder` (as typed, or a workspace's), or the home folder; whether it started. */
+  onNewTerm: (machine: string | undefined, folder?: string) => Promise<boolean>;
+  /** A folder on this computer chosen in the system's dialog, and a terminal there. */
+  onPickFolder: () => Promise<boolean>;
   onOpenTerm: (ref: TermRef) => void;
   /** `where`: a folder; the machine's home folder when left out. */
   onOpenFiles: (kind: FilesKind, machine: string | undefined, where?: string) => void;
@@ -91,30 +93,10 @@ function CoreSetupNote({ absent, setup, onInstall }: { absent: CoreAbsent; setup
   );
 }
 
-/** A terminal's state as a colored dot, like a project's color. */
-export function TermDot({ t }: { t: Term }) {
-  if (t.waiting) {
-    return (
-      <span className="mark waiting" title="Waiting to run again">
-        {WAITING_MARK}
-      </span>
-    );
-  }
-  const a = activityOf(t);
-  if (a && a.state !== 'idle') return <span className={`dot state-${a.state}`} title={cleanText(describeActivity(a))} />;
-  return <span className={`dot ${t.status === 'exited' ? 'ended' : 'idle'}`} />;
-}
-
-function groupTitle(g: TermGroup, many: boolean): { label: string; note?: string; bad?: boolean } {
-  if (!g.machine) return { label: many ? 'This computer' : 'Terminals' };
-  if (g.state === 'connecting') return { label: g.machine, note: 'connecting…' };
-  if (g.state === 'unreachable') return { label: g.machine, note: 'not reachable', bad: true };
-  return { label: g.machine };
-}
-
 export function Sidebar(p: Props) {
   const [deleting, setDeleting] = useState<string | null>(null);
-  const many = p.groups.some((g) => g.machine);
+  /** The machine a new workspace is asked for on: '' for this computer. */
+  const [asking, setAsking] = useState<string | null>(null);
   const dark = p.theme === 'dark';
   return (
     <aside className="side" aria-label={p.activity === 'chat' ? 'Chats' : p.activity === 'extensions' ? 'Extensions' : 'Terminals'}>
@@ -130,9 +112,9 @@ export function Sidebar(p: Props) {
           <kbd>{mod()}N</kbd>
         </button>
       ) : (
-        <button type="button" className="item new-chat" disabled={Boolean(p.coreMissing)} onClick={() => p.onNewTerm(undefined)} title="A new terminal on this computer">
+        <button type="button" className="item new-chat" disabled={Boolean(p.coreMissing)} onClick={() => setAsking(asking === '' ? null : '')} title="A new workspace on this computer: a terminal in a folder">
           <PlusIcon />
-          <span className="item-text">New terminal</span>
+          <span className="item-text">New workspace</span>
         </button>
       )}
       <div className="side-scroll">
@@ -158,52 +140,16 @@ export function Sidebar(p: Props) {
           p.coreMissing ? (
             <CoreSetupNote absent={p.coreMissing} setup={p.coreSetup} onInstall={p.onInstallCore} />
           ) : (
-            p.groups.map((g) => {
-              const head = groupTitle(g, many);
-              return (
-                <section className="group" key={g.machine ?? ''}>
-                  <h2 className="group-head">
-                    <span className="group-label">{head.label}</span>
-                    {head.note ? (
-                      <span className={`group-note${head.bad ? ' bad' : ''}`} title={g.error ? cleanText(g.error) : undefined}>
-                        {head.note}
-                      </span>
-                    ) : null}
-                    <button type="button" className="icon push" onClick={() => p.onOpenFiles('tree', g.machine)} title={g.machine ? `Files on ${g.machine}` : 'Files in your home folder'} aria-label="Files">
-                      <FolderIcon size={14} />
-                    </button>
-                    <button type="button" className="icon" onClick={() => p.onNewTerm(g.machine)} title={g.machine ? `New terminal on ${g.machine}` : 'New terminal'} aria-label="New terminal">
-                      <PlusIcon size={14} />
-                    </button>
-                  </h2>
-                  <ul>
-                    {g.terminals.map((t) => {
-                      const active = p.shownTerm?.id === t.id && p.shownTerm.machine === g.machine;
-                      return (
-                        <li key={t.id}>
-                          <button type="button" className={`item${active ? ' active' : ''}`} onClick={() => p.onOpenTerm(g.machine ? { machine: g.machine, id: t.id } : { id: t.id })}>
-                            <TermDot t={t} />
-                            <span className="item-text">{cleanText(terminalName(t))}</span>
-                            {t.status === 'exited' && !t.waiting ? <span className="item-note">ended</span> : null}
-                          </button>
-                          {t.cwd ? (
-                            <span className="item-actions">
-                              <button type="button" onClick={() => p.onOpenFiles('tree', g.machine, t.cwd)} title="Files in its folder" aria-label="Files">
-                                <FolderIcon size={14} />
-                              </button>
-                              <button type="button" onClick={() => p.onOpenFiles('changes', g.machine, t.cwd)} title="What changed in its folder" aria-label="Changes">
-                                <ChangesIcon size={14} />
-                              </button>
-                            </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                    {g.terminals.length === 0 && g.state !== 'connecting' && g.state !== 'unreachable' ? <li className="side-note">No terminals yet.</li> : null}
-                  </ul>
-                </section>
-              );
-            })
+            <TerminalList
+              groups={p.groups}
+              shownTerm={p.shownTerm}
+              asking={asking}
+              onAsk={setAsking}
+              onNewTerm={p.onNewTerm}
+              onPickFolder={p.onPickFolder}
+              onOpenTerm={p.onOpenTerm}
+              onOpenFiles={p.onOpenFiles}
+            />
           )
         ) : (
           <section className="group">
