@@ -1,6 +1,7 @@
 // Requests from the window are checked here before anything acts on them.
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
+import { CHANGE_KINDS, COMMIT_MESSAGE_MAX, type Change, type ChangeKind, type ChangeSide } from '@diptych/client/files/git.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import { ATTACH_LIMITS } from '@diptych/protocol/attachments.js';
 import { EXTENSION_ID } from '@diptych/protocol/extension.js';
@@ -92,6 +93,42 @@ export function filesAction(v: unknown): FilesAction {
 export function filePath(v: unknown): string {
   if (typeof v === 'string' && v.length > 0 && v.length <= 4096 && !v.includes('\0')) return v;
   throw new BadRequest('Bad path.');
+}
+
+/** A change in a repository, as the window was shown it; anything else in it is left out. */
+export function change(v: unknown): Change {
+  if (!v || typeof v !== 'object') throw new BadRequest('Bad change.');
+  const o = v as Record<string, unknown>;
+  const count = (n: unknown) => (n === undefined ? undefined : Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : bad());
+  const bad = (): never => {
+    throw new BadRequest('Bad change.');
+  };
+  if (!(CHANGE_KINDS as readonly unknown[]).includes(o.kind) || (o.side !== 'staged' && o.side !== 'unstaged')) bad();
+  if (o.binary !== undefined && typeof o.binary !== 'boolean') bad();
+  const c: Change = { path: filePath(o.path), kind: o.kind as ChangeKind, side: o.side as ChangeSide };
+  if (o.from !== undefined) c.from = filePath(o.from);
+  const added = count(o.added);
+  const removed = count(o.removed);
+  if (added !== undefined) c.added = added;
+  if (removed !== undefined) c.removed = removed;
+  if (o.binary !== undefined) c.binary = o.binary as boolean;
+  return c;
+}
+
+/** Changes shown in the window, at most 100000. */
+export function changes(v: unknown): Change[] {
+  if (Array.isArray(v) && v.length <= 100000) return v.map(change);
+  throw new BadRequest('Bad changes.');
+}
+
+/** What tells a change apart: its side and path. */
+export function changeKey(v: unknown): string {
+  if (typeof v === 'string' && v.length > 0 && v.length <= 4200 && !v.includes('\0')) return v;
+  throw new BadRequest('Bad change.');
+}
+
+export function commitMessage(v: unknown): string {
+  return text(v, COMMIT_MESSAGE_MAX);
 }
 
 /** The folders of the spaces in the list, at most 64. */

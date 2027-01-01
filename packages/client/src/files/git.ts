@@ -5,6 +5,17 @@
 
 export type ChangeKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'untracked' | 'conflict' | 'typechange';
 
+/** The longest commit message taken. */
+export const COMMIT_MESSAGE_MAX = 64 * 1024;
+
+export const CHANGE_KINDS: readonly ChangeKind[] = ['modified', 'added', 'deleted', 'renamed', 'copied', 'untracked', 'conflict', 'typechange'];
+
+/**
+ * Where a change is: staged, in what the next commit holds, or not yet,
+ * in the working folder only.
+ */
+export type ChangeSide = 'staged' | 'unstaged';
+
 /** A file that differs from the last commit. */
 export interface Change {
   /** From the repository's top folder, with `/` between folders. */
@@ -16,6 +27,8 @@ export interface Change {
   removed?: number;
   /** Git sees it as bytes, not lines. */
   binary?: boolean;
+  /** Set when staged changes and the rest are told apart. */
+  side?: ChangeSide;
 }
 
 export interface GitStatus {
@@ -23,7 +36,48 @@ export interface GitStatus {
   branch?: string;
   /** The commit checked out; undefined before the first commit. */
   head?: string;
+  /** What differs from the last commit, staged or not. */
   changes: Change[];
+  /** What the next commit holds that the last one does not. */
+  staged: Change[];
+  /** What the working folder holds that the next commit does not. */
+  unstaged: Change[];
+}
+
+/** What tells a change apart in a list: its path, and its side when it has one. */
+export function changeKey(c: Change): string {
+  return c.side ? `${c.side}:${c.path}` : c.path;
+}
+
+/** The same change, with the same counts: nothing about it moved. */
+export function sameChange(a: Change, b: Change): boolean {
+  return (
+    a.path === b.path &&
+    a.from === b.from &&
+    a.kind === b.kind &&
+    a.side === b.side &&
+    a.added === b.added &&
+    a.removed === b.removed &&
+    Boolean(a.binary) === Boolean(b.binary)
+  );
+}
+
+/** The kind of change one of git's status letters stands for. */
+function kindOfLetter(letter: string | undefined): ChangeKind {
+  switch (letter) {
+    case 'A':
+      return 'added';
+    case 'D':
+      return 'deleted';
+    case 'T':
+      return 'typechange';
+    case 'R':
+      return 'renamed';
+    case 'C':
+      return 'copied';
+    default:
+      return 'modified';
+  }
 }
 
 /** One letter for each kind of change, as git shows them. */
@@ -83,7 +137,7 @@ export function parseStatus(out: string): GitStatus {
   const records = out.split('\0');
   // Every record ends with a NUL: what follows the last one is nothing, or what was cut off.
   records.pop();
-  const status: GitStatus = { changes: [] };
+  const status: GitStatus = { changes: [], staged: [], unstaged: [] };
   for (let i = 0; i < records.length; i++) {
     const r = records[i]!;
     if (r.startsWith('# ')) {
@@ -94,12 +148,15 @@ export function parseStatus(out: string): GitStatus {
     }
     if (r.startsWith('? ')) {
       status.changes.push({ path: r.slice(2), kind: 'untracked' });
+      status.unstaged.push({ path: r.slice(2), kind: 'untracked', side: 'unstaged' });
       continue;
     }
     if (r.startsWith('1 ')) {
       const { parts, rest } = fields(r, 8);
       const [x, y] = [...(parts[1] ?? '..')];
       if (!rest) continue;
+      if (x !== '.') status.staged.push({ path: rest, kind: kindOfLetter(x), side: 'staged' });
+      if (y !== '.') status.unstaged.push({ path: rest, kind: kindOfLetter(y), side: 'unstaged' });
       // Added, then deleted again: nothing differs from the last commit.
       if ((x === 'A' && y === 'D') || (x === '.' && y === '.')) continue;
       const kind: ChangeKind =
@@ -112,6 +169,14 @@ export function parseStatus(out: string): GitStatus {
       const from = records[++i];
       const [x, y] = [...(parts[1] ?? '..')];
       if (!rest || from === undefined) continue;
+      for (const [letter, side] of [
+        [x, 'staged'],
+        [y, 'unstaged'],
+      ] as const) {
+        if (letter === '.' || letter === undefined) continue;
+        const moved = letter === 'R' || letter === 'C';
+        (side === 'staged' ? status.staged : status.unstaged).push(moved ? { path: rest, from, kind: kindOfLetter(letter), side } : { path: rest, kind: kindOfLetter(letter), side });
+      }
       // Renamed, then deleted: only the file it came from is gone.
       if (y === 'D') status.changes.push({ path: from, kind: 'deleted' });
       else status.changes.push({ path: rest, from, kind: x === 'C' || y === 'C' ? 'copied' : 'renamed' });
@@ -119,7 +184,10 @@ export function parseStatus(out: string): GitStatus {
     }
     if (r.startsWith('u ')) {
       const { rest } = fields(r, 10);
-      if (rest) status.changes.push({ path: rest, kind: 'conflict' });
+      if (!rest) continue;
+      status.changes.push({ path: rest, kind: 'conflict' });
+      // Staging it is how git hears the conflict was resolved.
+      status.unstaged.push({ path: rest, kind: 'conflict', side: 'unstaged' });
     }
   }
   return status;
@@ -233,30 +301,46 @@ export interface Gap {
   /** The first line after the gap, in the file now. */
   line: number;
   header: string;
+  /** The hunk that follows, counted from 0. */
+  hunk: number;
+  /** Lines were left out above; otherwise the row only starts a hunk. */
+  skipped: boolean;
 }
 
 export type UnifiedRow = Gap | { kind: 'line'; line: DiffLine };
 export type SplitRow = Gap | { kind: 'pair'; left?: DiffLine; right?: DiffLine };
 
+export interface RowOptions {
+  /** A gap row starts every hunk, also one nothing was left out above. */
+  everyHunk?: boolean;
+}
+
 function needsGap(h: Hunk, i: number): boolean {
   return i > 0 || h.oldStart > 1 || h.newStart > 1;
 }
 
+function gapOf(h: Hunk, i: number, options: RowOptions): Gap | undefined {
+  const skipped = needsGap(h, i);
+  return skipped || options.everyHunk ? { kind: 'gap', line: Math.max(1, h.newStart), header: h.header, hunk: i, skipped } : undefined;
+}
+
 /** The diff as one column: removed lines, then the lines that replace them. */
-export function unifiedRows(diff: FileDiff): UnifiedRow[] {
+export function unifiedRows(diff: FileDiff, options: RowOptions = {}): UnifiedRow[] {
   const rows: UnifiedRow[] = [];
   diff.hunks.forEach((h, i) => {
-    if (needsGap(h, i)) rows.push({ kind: 'gap', line: Math.max(1, h.newStart), header: h.header });
+    const gap = gapOf(h, i, options);
+    if (gap) rows.push(gap);
     for (const line of h.lines) rows.push({ kind: 'line', line });
   });
   return rows;
 }
 
 /** The diff side by side: the last commit on the left, the file now on the right. */
-export function splitRows(diff: FileDiff): SplitRow[] {
+export function splitRows(diff: FileDiff, options: RowOptions = {}): SplitRow[] {
   const rows: SplitRow[] = [];
   diff.hunks.forEach((h, i) => {
-    if (needsGap(h, i)) rows.push({ kind: 'gap', line: Math.max(1, h.newStart), header: h.header });
+    const gap = gapOf(h, i, options);
+    if (gap) rows.push(gap);
     const lines = h.lines;
     let at = 0;
     while (at < lines.length) {
@@ -282,4 +366,50 @@ export function lineDigits(diff: FileDiff): number {
   let most = 1;
   for (const h of diff.hunks) for (const l of h.lines) most = Math.max(most, l.old ?? 0, l.new ?? 0);
   return String(most).length;
+}
+
+const HUNK_LINE = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
+
+/**
+ * The output of `git diff` for one file, cut up as it is: the lines before
+ * the first hunk, and each hunk with its `@@` line. Lines keep their carriage
+ * returns, so a hunk can be given back to git byte for byte.
+ */
+export interface PatchParts {
+  head: string[];
+  hunks: string[][];
+}
+
+export function splitPatch(text: string): PatchParts {
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  const parts: PatchParts = { head: [], hunks: [] };
+  for (const line of lines) {
+    if (HUNK_LINE.test(line)) parts.hunks.push([line]);
+    else if (parts.hunks.length) parts.hunks[parts.hunks.length - 1]!.push(line);
+    else parts.head.push(line);
+  }
+  return parts;
+}
+
+/** What a hunk of a file's diff cannot be staged alone with: a new mode, a rename, a submodule, bytes. */
+const WHOLE_FILE_ONLY = /^(old mode|new mode|deleted file mode|new file mode|rename from|rename to|copy from|copy to|similarity index|dissimilarity index|Binary files|GIT binary patch)|^index .* 160000$/;
+
+/**
+ * The hunks of a file's diff can be staged one at a time: it changes lines
+ * of one text file and nothing else. Text that was not UTF-8 reached us as
+ * U+FFFD and could not be given back as it was, so it keeps the file whole.
+ */
+export function stageableParts(parts: PatchParts): boolean {
+  const files = parts.head.filter((l) => l.startsWith('diff --git ')).length;
+  if (files !== 1 || !parts.hunks.length) return false;
+  if (!parts.head.some((l) => l.startsWith('--- ')) || !parts.head.some((l) => l.startsWith('+++ '))) return false;
+  if (parts.head.some((l) => WHOLE_FILE_ONLY.test(l))) return false;
+  return parts.hunks.every((h) => h.slice(1).every((l) => /^[ +\-\\]/.test(l) && !l.includes('\uFFFD')));
+}
+
+/** A patch of one hunk, for `git apply`: the file's header lines, then the hunk. */
+export function hunkPatch(parts: PatchParts, hunk: number): string {
+  const head = parts.head.filter((l) => l.startsWith('diff --git ') || l.startsWith('--- ') || l.startsWith('+++ '));
+  return [...head, ...(parts.hunks[hunk] ?? [])].join('\n') + '\n';
 }

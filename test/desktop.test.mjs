@@ -564,6 +564,36 @@ test('What the window asks of the file view is checked', () => {
   assert.equal(check.filePath('C:\\Users\\someone'), 'C:\\Users\\someone');
   assert.equal(check.filePath('/srv/app'), '/srv/app');
   for (const p of ['', 'a\0b', 'x'.repeat(4097), 3, {}, ['/srv']]) assert.throws(() => check.filePath(p), check.BadRequest);
+  // A change as the window showed it: only what a change has is kept.
+  assert.deepEqual(check.change({ path: 'a.txt', kind: 'modified', side: 'unstaged', added: 2, removed: 0, extra: 'dropped' }), {
+    path: 'a.txt',
+    kind: 'modified',
+    side: 'unstaged',
+    added: 2,
+    removed: 0,
+  });
+  assert.deepEqual(check.change({ path: 'b.txt', from: 'a.txt', kind: 'renamed', side: 'staged', binary: true }), { path: 'b.txt', from: 'a.txt', kind: 'renamed', side: 'staged', binary: true });
+  for (const c of [
+    null,
+    'a.txt',
+    { path: 'a.txt', kind: 'modified' },
+    { path: 'a.txt', kind: 'written', side: 'staged' },
+    { path: 'a.txt', kind: 'modified', side: 'both' },
+    { path: '', kind: 'modified', side: 'staged' },
+    { path: 'a\0b', kind: 'modified', side: 'staged' },
+    { path: 'a.txt', kind: 'modified', side: 'staged', added: -1 },
+    { path: 'a.txt', kind: 'modified', side: 'staged', removed: 1.5 },
+    { path: 'a.txt', kind: 'modified', side: 'staged', binary: 'yes' },
+  ]) {
+    assert.throws(() => check.change(c), check.BadRequest);
+  }
+  assert.equal(check.changes([]).length, 0);
+  assert.throws(() => check.changes({ length: 1 }), check.BadRequest);
+  assert.equal(check.changeKey('unstaged:a.txt'), 'unstaged:a.txt');
+  for (const k of ['', 'a\0b', 'x'.repeat(4201), 7]) assert.throws(() => check.changeKey(k), check.BadRequest);
+  assert.equal(check.commitMessage('Fix it\n\nBecause.'), 'Fix it\n\nBecause.');
+  assert.throws(() => check.commitMessage('x'.repeat(64 * 1024 + 1)), check.BadRequest);
+  assert.throws(() => check.commitMessage(null), check.BadRequest);
   for (const p of [undefined, null, '']) assert.equal(check.optionalPath(p), undefined);
   assert.throws(() => check.optionalPath('a\0'), check.BadRequest);
 });
@@ -635,10 +665,30 @@ test('The file view shows a folder, a file and what changed, and stops when clos
         ['modified', 'src/main.rs'],
       ],
     );
-    files.select('src/main.rs');
-    await until(() => kept('changes', 'diff')?.path === 'src/main.rs' && !kept('changes', 'diff').loading, 'the diff');
+    // In the window, staged changes are listed apart from the rest.
+    assert.deepEqual(last().staged, []);
+    assert.deepEqual(
+      last().unstaged.map((c) => [c.kind, c.path, c.side]),
+      [
+        ['untracked', 'notes.md', 'unstaged'],
+        ['modified', 'src/main.rs', 'unstaged'],
+      ],
+    );
+    files.select('unstaged:src/main.rs');
+    await until(() => kept('changes', 'diff')?.key === 'unstaged:src/main.rs' && !kept('changes', 'diff').loading, 'the diff');
     const lines = kept('changes', 'diff').diff.hunks.flatMap((h) => h.lines.filter((l) => l.kind !== 'context').map((l) => `${l.kind} ${l.text}`));
     assert.deepEqual(lines, ['del     println!("one");', 'add     println!("two");']);
+    assert.equal(kept('changes', 'diff').parts, true);
+    // A file is staged and unstaged as shown.
+    await files.stage([last().unstaged.find((c) => c.path === 'src/main.rs')]);
+    await until(() => last().staged.length === 1, 'the staged file');
+    assert.deepEqual(last().staged.map((c) => [c.kind, c.path, c.added, c.removed]), [['modified', 'src/main.rs', 1, 1]]);
+    await files.stage(last().staged);
+    await until(() => last().staged.length === 0, 'the file unstaged');
+    // Once its file was staged, the selection moved on to the next file not staged.
+    assert.equal(last().selected, 'unstaged:notes.md');
+    files.select('unstaged:src/main.rs');
+    await until(() => last().selected === 'unstaged:src/main.rs', 'the file selected again');
     // A change made meanwhile shows up by itself.
     fs.writeFileSync(path.join(dir, 'later.txt'), 'later\n');
     await until(() => last().changes.some((c) => c.path === 'later.txt'), 'a change made meanwhile');
@@ -646,6 +696,7 @@ test('The file view shows a folder, a file and what changed, and stops when clos
     // Back to the tree, on the same file.
     await files.act('switch');
     assert.equal(last().kind, 'tree');
+    await assert.rejects(files.stage([{ path: 'src/main.rs', kind: 'modified', side: 'unstaged' }]), /The changes are not open/);
     assert.ok(samePath(last().selected, path.join(dir, 'src', 'main.rs')));
     assert.ok(last().rows.some((x) => x.name === 'main.rs'));
 

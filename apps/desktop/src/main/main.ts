@@ -334,6 +334,9 @@ function registerRequests(): void {
   handle('files:select', (path) => fileViews().select(check.filePath(path)));
   handle('files:toggle', (path) => fileViews().toggle(check.filePath(path)));
   handle('files:act', (action) => fileViews().act(check.filesAction(action)));
+  handle('files:stage', (shown) => fileViews().stage(check.changes(shown)));
+  handle('files:stage-hunk', (key, version, hunk) => fileViews().stageHunk(check.changeKey(key), check.seq(version), check.seq(hunk)));
+  handle('files:commit', (message, staged) => fileViews().commit(check.commitMessage(message), check.changes(staged)));
   listen('files:close', () => files?.close());
 
   listen('open-link', (url) => openExternal(url));

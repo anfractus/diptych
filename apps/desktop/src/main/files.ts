@@ -1,11 +1,13 @@
 // The file view for the window: a folder tree with a preview, or what changed
-// in a git repository, one at a time, on this computer or on a machine. It
-// only reads; nothing here writes a file.
+// in a git repository, one at a time, on this computer or on a machine. The
+// tree only reads. In a repository, changes can be staged, unstaged and
+// committed, each as the window showed it; nothing else here writes.
 import os from 'node:os';
 import nodePath from 'node:path';
 import { FileBrowser, describeError, type BrowserLink } from '@diptych/client/files/browser.js';
 import { ChangesView } from '@diptych/client/files/changes.js';
 import { parentPath } from '@diptych/client/files/tree.js';
+import type { Change } from '@diptych/client/files/git.js';
 import type { FilesAction, FilesKind, FilesState } from '../shared/api.js';
 
 type View = FileBrowser | ChangesView;
@@ -62,7 +64,7 @@ export class FilesHub {
       if (made && this.view === made) this.schedule();
     };
     try {
-      made = kind === 'tree' ? await FileBrowser.open(link, path, onChange, select) : await ChangesView.open(link, path, onChange, select);
+      made = kind === 'tree' ? await FileBrowser.open(link, path, onChange, select) : await ChangesView.open(link, path, onChange, select, { stages: true });
     } catch (err) {
       // Something else was asked for meanwhile: this answer is old news.
       if (seq !== this.openSeq) return null;
@@ -127,6 +129,24 @@ export class FilesHub {
     }
   }
 
+  /** The changes open now; staging and committing need them. */
+  private changes(): ChangesView {
+    if (this.view instanceof ChangesView) return this.view;
+    throw new Error('The changes are not open.');
+  }
+
+  async stage(shown: Change[]): Promise<void> {
+    return this.changes().stage(shown);
+  }
+
+  async stageHunk(key: string, version: number, hunk: number): Promise<void> {
+    return this.changes().stageHunk(key, version, hunk);
+  }
+
+  async commit(message: string, staged: Change[]): Promise<string> {
+    return this.changes().commit(message, staged);
+  }
+
   close(): void {
     this.openSeq++;
     clearTimeout(this.timer);
@@ -175,6 +195,7 @@ export class FilesHub {
       branch: v.branch,
       head: v.head,
       changes: v.changes,
+      ...(v.stages ? { staged: v.staged, unstaged: v.unstaged } : {}),
       truncated: v.truncated,
       loaded: v.loaded,
       error: v.error,

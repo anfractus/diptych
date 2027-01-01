@@ -10,7 +10,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import stringWidth from 'string-width';
 import { CoreChannel, findCore } from '../packages/client/dist/terminal/core.js';
-import { addedFile, lineDigits, parseDiff, parseNumstat, parseStatus, splitRows, unifiedRows, withCounts } from '../packages/client/dist/files/git.js';
+import {
+  addedFile,
+  changeKey,
+  hunkPatch,
+  lineDigits,
+  parseDiff,
+  parseNumstat,
+  parseStatus,
+  sameChange,
+  splitPatch,
+  splitRows,
+  stageableParts,
+  unifiedRows,
+  withCounts,
+} from '../packages/client/dist/files/git.js';
 import { sideBySideLines, unifiedLines } from '../packages/tui/dist/files/diff.js';
 import { ChangesView } from '../packages/client/dist/files/changes.js';
 import { describeError } from '../packages/client/dist/files/browser.js';
@@ -204,6 +218,77 @@ test('Changes are drawn in one column or side by side, never wider than asked', 
   assert.equal(sides[2].trimEnd(), `5 -old line${' '.repeat(19)}│5 +new line ␛[31mred␛[0m`);
 });
 
+test('Staged changes are told apart from the rest, and a hunk is cut out as git wrote it', () => {
+  const out = [
+    '# branch.oid 1111111111111111111111111111111111111111',
+    '# branch.head main',
+    '1 M. N... 100644 100644 100644 a b staged.txt',
+    '1 .M N... 100644 100644 100644 a a worked.txt',
+    '1 MM N... 100644 100644 100644 a b both.txt',
+    '1 AD N... 000000 100644 000000 0 b gone-again.txt',
+    '2 R. N... 100644 100644 100644 a a R100 moved.txt',
+    'was.txt',
+    'u UU N... 100644 100644 100644 100644 a b c fight.txt',
+    '? new.txt',
+    '',
+  ].join('\0');
+  const s = parseStatus(out);
+  assert.deepEqual(
+    s.staged.map((c) => [c.kind, c.path, c.from ?? null]),
+    [
+      ['modified', 'staged.txt', null],
+      ['modified', 'both.txt', null],
+      ['added', 'gone-again.txt', null],
+      ['renamed', 'moved.txt', 'was.txt'],
+    ],
+  );
+  assert.deepEqual(
+    s.unstaged.map((c) => [c.kind, c.path]),
+    [
+      ['modified', 'worked.txt'],
+      ['modified', 'both.txt'],
+      ['deleted', 'gone-again.txt'],
+      ['conflict', 'fight.txt'],
+      ['untracked', 'new.txt'],
+    ],
+  );
+  assert.ok(s.staged.every((c) => c.side === 'staged') && s.unstaged.every((c) => c.side === 'unstaged'));
+  // Against the last commit, a file added and deleted again is no change at all.
+  assert.equal(s.changes.some((c) => c.path === 'gone-again.txt'), false);
+  assert.equal(s.changes.some((c) => c.side), false);
+  assert.equal(changeKey(s.staged[0]), 'staged:staged.txt');
+  assert.equal(changeKey({ path: 'x.txt', kind: 'modified' }), 'x.txt');
+  assert.ok(sameChange({ ...s.staged[0], added: 1 }, { ...s.staged[0], added: 1 }));
+  assert.ok(!sameChange({ ...s.staged[0], added: 1 }, { ...s.staged[0], added: 2 }));
+  assert.ok(!sameChange(s.staged[1], s.unstaged[1]));
+
+  const text =
+    'diff --git a/f.txt b/f.txt\nindex 1..2 100644\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n-a\r\n+b\r\n c\r\n@@ -9 +9 @@ tail\n-x\n+y\n\\ No newline at end of file\n';
+  const parts = splitPatch(text);
+  assert.equal(parts.hunks.length, 2);
+  assert.equal(stageableParts(parts), true);
+  // Carriage returns and the note on the last line go back to git as they came.
+  assert.equal(hunkPatch(parts, 0), 'diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n-a\r\n+b\r\n c\r\n');
+  assert.equal(hunkPatch(parts, 1), 'diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -9 +9 @@ tail\n-x\n+y\n\\ No newline at end of file\n');
+  // A new mode, a rename, a submodule or text that was not UTF-8 keeps the file whole.
+  for (const head of ['old mode 100644\nnew mode 100755\n', 'similarity index 90%\nrename from e.txt\nrename to f.txt\n', 'index 1..2 160000\n']) {
+    assert.equal(stageableParts(splitPatch(text.replace('index 1..2 100644\n', head))), false, head);
+  }
+  assert.equal(stageableParts(splitPatch(text.replace('+b', '+\uFFFD'))), false);
+  assert.equal(stageableParts(splitPatch('diff --git a/f.txt b/f.txt\nBinary files a/f.txt and b/f.txt differ\n')), false);
+  // With every hunk on its own row, each has a place to be staged from.
+  const diff = parseDiff(text);
+  assert.deepEqual(
+    unifiedRows(diff, { everyHunk: true }).filter((r) => r.kind === 'gap').map((r) => [r.hunk, r.skipped]),
+    [
+      [0, false],
+      [1, true],
+    ],
+  );
+  assert.deepEqual(splitRows(diff, { everyHunk: true }).filter((r) => r.kind === 'gap').map((r) => r.hunk), [0, 1]);
+  assert.deepEqual(unifiedRows(diff).filter((r) => r.kind === 'gap').map((r) => r.hunk), [1]);
+});
+
 test('A repository\'s changes are listed, shown and kept up to date', async () => {
   process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
   const dir = repository();
@@ -308,7 +393,180 @@ test('Folders outside git, no commits yet and an older diptych-core are explaine
   old.close();
 });
 
+/** A repository with one commit, then a file changed in two places, one changed and one new. */
+function stagingRepository() {
+  const dir = tempDir('diptych-stage-');
+  git(dir, 'init', '-q', '-b', 'main');
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+  fs.writeFileSync(path.join(dir, 'two parts [1].txt'), lines.join('\r\n') + '\r\n');
+  fs.writeFileSync(path.join(dir, 'other.txt'), 'a\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'First');
+  lines[1] = 'line two';
+  lines[17] = 'line eighteen';
+  fs.writeFileSync(path.join(dir, 'two parts [1].txt'), lines.join('\r\n') + '\r\n');
+  fs.writeFileSync(path.join(dir, 'other.txt'), 'b\n');
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'new\n');
+  return dir;
+}
+
+test('Changes are staged, unstaged and committed as they were shown, and not once they moved on', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
+  const dir = stagingRepository();
+  const link = linkTo(MOCK);
+  const name = 'two parts [1].txt';
+  const v = await ChangesView.open(link, dir, () => undefined, undefined, { stages: true });
+  const entry = (side, p) => (side === 'staged' ? v.staged : v.unstaged).find((c) => c.path === p);
+  const shownDiff = async (key) => {
+    v.select(key);
+    await until(() => v.diff?.key === key && !v.diff.loading && v.diff.diff, key);
+    return v.diff;
+  };
+  try {
+    assert.equal(v.stages, true);
+    assert.deepEqual(v.staged, []);
+    assert.deepEqual(
+      v.unstaged.map((c) => [c.kind, c.path, c.side]),
+      [
+        ['untracked', 'new.txt', 'unstaged'],
+        ['modified', 'other.txt', 'unstaged'],
+        ['modified', name, 'unstaged'],
+      ],
+    );
+    assert.equal(v.selected, 'unstaged:new.txt');
+
+    // One part of a file is staged; the other stays in the working folder.
+    let d = await shownDiff(`unstaged:${name}`);
+    assert.equal(d.parts, true);
+    assert.equal(d.diff.hunks.length, 2);
+    await v.stageHunk(d.key, d.version, 1);
+    assert.deepEqual([entry('staged', name).added, entry('staged', name).removed], [1, 1]);
+    let cached = git(dir, 'diff', '--cached');
+    assert.ok(cached.includes('+line eighteen\r') && !cached.includes('+line two'), cached);
+    await until(() => v.diff?.key === `unstaged:${name}` && v.diff.diff?.hunks.length === 1, 'the part left');
+    d = v.diff;
+
+    // Named by a diff that moved on, a part is not staged.
+    await assert.rejects(v.stageHunk(d.key, d.version + 1000, 0), /moved on since they were shown, so nothing was staged/);
+    // A part that changed meanwhile is not staged either.
+    const now = fs.readFileSync(path.join(dir, name), 'utf8');
+    fs.writeFileSync(path.join(dir, name), now.replace('line two', 'line 2 again'));
+    await assert.rejects(v.stageHunk(d.key, d.version, 0), /That part changed since it was shown, so nothing was staged/);
+    assert.ok(!git(dir, 'diff', '--cached').includes('line 2 again'));
+    const showing = (text) => v.diff?.key === `unstaged:${name}` && !v.diff.loading && v.diff.diff?.hunks[0]?.lines.some((l) => l.text === text);
+    await until(() => showing('line 2 again'), 'the part as it is now');
+    fs.writeFileSync(path.join(dir, name), now);
+    await until(() => showing('line two'), 'the part as it was');
+
+    // The staged part goes back.
+    d = await shownDiff(`staged:${name}`);
+    assert.equal(d.parts, true);
+    await v.stageHunk(d.key, d.version, 0);
+    assert.equal(entry('staged', name), undefined);
+    assert.equal(git(dir, 'diff', '--cached'), '');
+    // The view stays on the same side.
+    assert.equal(v.selected?.startsWith('unstaged:'), true);
+
+    // A file that changed since it was shown is left as it is.
+    const shown = entry('unstaged', 'other.txt');
+    fs.writeFileSync(path.join(dir, 'other.txt'), 'b\nc\n');
+    await assert.rejects(v.stage([shown]), /other\.txt changed since it was shown, so nothing was staged/);
+    assert.equal(git(dir, 'diff', '--cached'), '');
+
+    // Files as they are shown now are staged, and unstaged.
+    await v.stage([entry('unstaged', 'other.txt'), entry('unstaged', 'new.txt')]);
+    assert.deepEqual(
+      v.staged.map((c) => [c.kind, c.path]),
+      [
+        ['added', 'new.txt'],
+        ['modified', 'other.txt'],
+      ],
+    );
+    await v.stage([entry('staged', 'other.txt')]);
+    assert.deepEqual(v.staged.map((c) => c.path), ['new.txt']);
+    // A name git could read as a pattern is only ever itself.
+    await v.stage([entry('unstaged', name)]);
+    assert.deepEqual(v.staged.map((c) => c.path), ['new.txt', name]);
+    await assert.rejects(v.stage([entry('staged', 'new.txt'), entry('unstaged', 'other.txt')]), /Bad request/);
+
+    // What is staged is committed, once it is still what was shown.
+    const staged = v.staged.slice();
+    await assert.rejects(v.commit('   \n', staged), /Write what the commit does first/);
+    await assert.rejects(v.commit('Second', staged.slice(1)), /What is staged changed since it was shown, so nothing was committed/);
+    const short = await v.commit('Second\r\n\r\nWith two files.', staged);
+    assert.equal(short, git(dir, 'rev-parse', '--short=7', 'HEAD').trim());
+    assert.equal(git(dir, 'log', '-1', '--format=%B').trim(), 'Second\n\nWith two files.');
+    assert.deepEqual(v.staged, []);
+    assert.deepEqual(v.unstaged.map((c) => c.path), ['other.txt']);
+    await assert.rejects(v.commit('Third', []), /Nothing is staged, so there is nothing to commit/);
+  } finally {
+    v.close();
+    link.close();
+  }
+});
+
+test('Before the first commit a staged file goes back out, and a view that only reads stages nothing', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
+  const link = linkTo(MOCK);
+  const dir = tempDir('diptych-unborn-');
+  git(dir, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  const v = await ChangesView.open(link, dir, () => undefined, undefined, { stages: true });
+  const reads = await ChangesView.open(link, dir, () => undefined);
+  try {
+    await v.stage([v.unstaged[0]]);
+    assert.deepEqual(v.staged.map((c) => [c.kind, c.path, c.added]), [['added', 'a.txt', 1]]);
+    await v.stage([v.staged[0]]);
+    assert.deepEqual(v.staged, []);
+    assert.deepEqual(v.unstaged.map((c) => [c.kind, c.path]), [['untracked', 'a.txt']]);
+    await v.stage([v.unstaged[0]]);
+    assert.ok(await v.commit('First', v.staged.slice()));
+    assert.ok(v.head);
+    assert.deepEqual([v.staged, v.unstaged], [[], []]);
+
+    assert.equal(reads.stages, false);
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'b\n');
+    await assert.rejects(reads.stage([{ path: 'a.txt', kind: 'modified', side: 'unstaged' }]), /Nothing can be staged here/);
+    await assert.rejects(reads.commit('No', []), /Nothing can be staged here/);
+  } finally {
+    v.close();
+    reads.close();
+    link.close();
+  }
+});
+
 const real = process.env.DIPTYCH_CORE ? findCore() : undefined;
+
+test('The real diptych-core stages a part of a file and commits it', { skip: real ? false : 'set DIPTYCH_CORE to run it' }, async () => {
+  const home = tempDir('diptych-core-home-');
+  const saved = process.env.DIPTYCH_CORE_HOME;
+  process.env.DIPTYCH_CORE_HOME = home;
+  const dir = stagingRepository();
+  const link = linkTo(real);
+  const name = 'two parts [1].txt';
+  let v;
+  try {
+    v = await ChangesView.open(link, dir, () => undefined, undefined, { stages: true });
+    v.select(`unstaged:${name}`);
+    await until(() => v.diff?.key === `unstaged:${name}` && v.diff.diff, 'the diff', 20000);
+    await v.stageHunk(v.diff.key, v.diff.version, 0);
+    const cached = git(dir, 'diff', '--cached');
+    assert.ok(cached.includes('+line two\r') && !cached.includes('eighteen'), cached);
+    const short = await v.commit('Part of it', v.staged.slice());
+    assert.equal(short, git(dir, 'rev-parse', '--short=7', 'HEAD').trim());
+    assert.deepEqual(v.unstaged.map((c) => c.path), ['new.txt', 'other.txt', name]);
+  } finally {
+    v?.close();
+    link.close();
+    try {
+      execFileSync(real.file, ['server', 'stop', '--all'], { stdio: 'ignore', timeout: 30000 });
+    } catch {
+      // not running
+    }
+    if (saved === undefined) delete process.env.DIPTYCH_CORE_HOME;
+    else process.env.DIPTYCH_CORE_HOME = saved;
+  }
+});
 
 test('The real diptych-core shows a repository\'s changes', { skip: real ? false : 'set DIPTYCH_CORE to run it' }, async () => {
   const home = tempDir('diptych-core-home-');

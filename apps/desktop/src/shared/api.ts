@@ -122,6 +122,10 @@ export type FilesState =
       /** Git answered at least once. */
       loaded: boolean;
       error?: string;
+      /** Staged changes, and the rest: the window stages, unstages and commits them. */
+      staged?: Change[];
+      unstaged?: Change[];
+      /** The selected change's key (`changeKey`): with staged and unstaged changes, its side and path. */
       selected?: string;
       /** The diff is sent only when it changed; otherwise the last one stands. */
       diffChanged: boolean;
@@ -206,7 +210,7 @@ export interface DiptychApi {
     /** A notification about a terminal was clicked: show it. */
     onShow(fn: (ref: TermRef) => void): () => void;
   };
-  /** Files and changes: they are only read, never written. */
+  /** Files and changes. Files are only read; in a repository, changes can be staged, unstaged and committed, and nothing else is written. */
   files: {
     /** `where`: a folder, from the home folder when relative; the home folder when left out. `select`: an absolute path to start on. */
     open(kind: FilesKind, machine: string | undefined, where?: string, select?: string): Promise<FilesState | null>;
@@ -216,6 +220,12 @@ export interface DiptychApi {
     /** Opens or closes a folder of the tree. */
     toggle(path: string): Promise<void>;
     act(action: FilesAction): Promise<void>;
+    /** Stages files as shown, all on one side, or unstages them when they are the staged ones. Refused when one moved on meanwhile. */
+    stage(shown: Change[]): Promise<void>;
+    /** Stages one hunk of the diff shown, or unstages it: `key` and `version` are the diff's, `hunk` its place there. */
+    stageHunk(key: string, version: number, hunk: number): Promise<void>;
+    /** Commits what is staged, which must still be `staged` as shown. Answers with the new commit's short name. */
+    commit(message: string, staged: Change[]): Promise<string>;
     close(): void;
   };
   onNotice(fn: (notice: { text: string; tone: Tone }) => void): () => void;

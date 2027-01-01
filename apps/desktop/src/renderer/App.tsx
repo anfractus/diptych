@@ -766,7 +766,7 @@ export function App() {
           files.state.kind === 'tree' ? (
             <FilesPane state={files.state} preview={files.preview} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} />
           ) : (
-            <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} />
+            <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} onNotice={notify} />
           )
         ) : shownTerm ? (
           <TerminalView
