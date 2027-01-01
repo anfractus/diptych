@@ -36,6 +36,7 @@ import { Accounts } from './accounts.js';
 import { ChatBridge } from './chat.js';
 import { FilesHub } from './files.js';
 import * as check from './checks.js';
+import { APP_ID } from './identity.js';
 import { TerminalHub } from './terminals.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -89,7 +90,7 @@ const TYPES: Record<string, string> = {
 
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 app.enableSandbox();
-app.setAppUserModelId('dev.anfractus.diptych');
+app.setAppUserModelId(APP_ID);
 
 let win: BrowserWindow | null = null;
 /**

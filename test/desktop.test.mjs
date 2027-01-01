@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { CoreChannel } from '../packages/client/dist/terminal/core.js';
 import { coreAsset, installCommand, installedCore } from '../packages/client/dist/terminal/install.js';
 import { Accounts } from '../apps/desktop/dist/main/accounts.js';
+import { APP_ID } from '../apps/desktop/dist/main/identity.js';
 import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
 import { FilesHub, folderLabel, folderPath } from '../apps/desktop/dist/main/files.js';
@@ -421,6 +422,15 @@ test('The hub starts, shows, types into, resizes and closes terminals', async ()
   assert.deepEqual(hub.groups()[0].terminals, []);
   assert.ok(r.notices.some((n) => n.text === 'Terminal closed.' && n.tone === 'ok'));
   hub.close();
+});
+
+test('The app names itself with the id its installer gives the shortcut, so its notifications show', () => {
+  assert.equal(APP_ID, 'com.anfractus.diptych');
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'apps', 'desktop');
+  const packaging = fs.readFileSync(path.join(root, 'scripts', 'package.mjs'), 'utf8');
+  const main = fs.readFileSync(path.join(root, 'src', 'main', 'main.ts'), 'utf8');
+  assert.match(packaging, /appId: APP_ID,/);
+  assert.match(main, /app\.setAppUserModelId\(APP_ID\)/);
 });
 
 test('A terminal closed elsewhere leaves the screen', async () => {

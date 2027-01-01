@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build as buildApp, Platform } from 'electron-builder';
 import { build as bundle } from 'vite';
 import { noteSources, thirdPartyNotices } from '../../../scripts/notices.mjs';
@@ -24,9 +24,11 @@ const pkg = JSON.parse(fs.readFileSync(path.join(desktop, 'package.json'), 'utf8
 const electronVersion = createRequire(path.join(desktop, 'package.json'))('electron/package.json').version;
 const onlyDir = process.argv.includes('--dir');
 
-for (const built of ['dist/main/main.js', 'dist/preload/preload.cjs', 'dist/preload/settings.cjs']) {
+for (const built of ['dist/main/main.js', 'dist/main/identity.js', 'dist/preload/preload.cjs', 'dist/preload/settings.cjs']) {
   if (!fs.existsSync(path.join(desktop, built))) throw new Error(`${built} is missing: run tsc -b first.`);
 }
+// The id the app names itself with, so the installer's shortcut carries the same one.
+const { APP_ID } = await import(pathToFileURL(path.join(desktop, 'dist', 'main', 'identity.js')).href);
 fs.rmSync(path.join(desktop, 'release'), { recursive: true, force: true });
 fs.mkdirSync(stage, { recursive: true });
 
@@ -115,7 +117,7 @@ await buildApp({
   targets: onlyDir ? Platform.current().createTarget('dir') : undefined,
   publish: 'never',
   config: {
-    appId: 'com.anfractus.diptych',
+    appId: APP_ID,
     electronVersion,
     productName: pkg.productName,
     copyright: `Copyright © ${year} Anfractus`,
