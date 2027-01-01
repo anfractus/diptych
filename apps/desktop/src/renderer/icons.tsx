@@ -160,6 +160,19 @@ export const ExternalIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** Back and forward in the top row: taller chevrons than the ones in lists. */
+export const BackIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10 3.25 5.25 8 10 12.75" />
+  </Icon>
+);
+
+export const ForwardIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6 3.25 10.75 8 6 12.75" />
+  </Icon>
+);
+
 export const ChevronLeftIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M9.75 4.75 6.5 8l3.25 3.25" />

@@ -9,7 +9,7 @@ export type Activity = 'home' | 'chat' | 'terminal' | 'extensions';
 /** Where Help leads. */
 export const HELP_URL = 'https://github.com/Anfractus/diptych#readme';
 
-const SIZE = 28;
+const SIZE = 24;
 
 /** In order down the strip; those without an id are still to come. */
 const SECTIONS: { id?: Activity; label: string; icon: ReactNode }[] = [

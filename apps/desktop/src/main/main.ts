@@ -196,19 +196,21 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
  * canvas under the page's dimming while the settings are open: the window's
  * buttons dim with it, their symbols do not.
  */
-const WINDOW_COLORS: Record<WindowTheme, { color: string; dimmed: string; symbolColor: string }> = {
-  light: { color: '#fafafa', dimmed: '#a2a2a2', symbolColor: '#383838' },
-  dark: { color: '#1f1f1f', dimmed: '#0f0f0f', symbolColor: '#c2c2c2' },
+// `color` is the canvas, behind the page before it draws; the window's buttons sit over the
+// main panel, so theirs is the panel's, darkened like the page while the settings are open.
+const WINDOW_COLORS: Record<WindowTheme, { color: string; buttons: string; dimmed: string; symbolColor: string }> = {
+  light: { color: '#fafafa', buttons: '#ffffff', dimmed: '#a6a6a6', symbolColor: '#383838' },
+  dark: { color: '#1f1f1f', buttons: '#191919', dimmed: '#0d0d0d', symbolColor: '#c2c2c2' },
 };
 
 /** The system's window buttons, drawn in the page's colors. */
 function buttons(theme: WindowTheme): { color: string; symbolColor: string; height: number } {
   const c = WINDOW_COLORS[theme];
-  return { color: settingsView ? c.dimmed : c.color, symbolColor: c.symbolColor, height: TITLEBAR_HEIGHT };
+  return { color: settingsView ? c.dimmed : c.buttons, symbolColor: c.symbolColor, height: TITLEBAR_HEIGHT };
 }
 
 /** The theme the last page asked for; a new window starts in it. */
-let windowTheme: WindowTheme = 'light';
+let windowTheme: WindowTheme = 'dark';
 
 /**
  * The page draws the whole window, its top row too: the system's window

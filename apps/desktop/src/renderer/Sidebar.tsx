@@ -5,7 +5,7 @@ import type { TermRef } from '@diptych/client/terminal/link.js';
 import type { ChatSummary, ExtensionInfo } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { CloseIcon, MoonIcon, NewChatIcon, PlusIcon, SearchIcon } from './icons.js';
+import { CloseIcon, MoonIcon, PlusIcon, SearchIcon } from './icons.js';
 import { TerminalList } from './TerminalList.js';
 import type { Theme } from './theme.js';
 
@@ -98,6 +98,8 @@ export function Sidebar(p: Props) {
   /** The machine a new workspace is asked for on: '' for this computer. */
   const [asking, setAsking] = useState<string | null>(null);
   const dark = p.theme === 'dark';
+  // A chat not in the list yet is a new one: "New chat" is where you are.
+  const drafting = p.currentChatId !== null && !p.chats.some((c) => c.id === p.currentChatId);
   return (
     <aside className="side" aria-label={p.activity === 'chat' ? 'Chats' : p.activity === 'extensions' ? 'Extensions' : 'Terminals'}>
       {p.activity === 'extensions' ? (
@@ -106,8 +108,8 @@ export function Sidebar(p: Props) {
           <span className="item-text">Browse</span>
         </button>
       ) : p.activity === 'chat' ? (
-        <button type="button" className="item new-chat" onClick={p.onNewChat} title={`New chat (${mod()}N)`}>
-          <NewChatIcon />
+        <button type="button" className={`item new-chat${drafting ? ' active' : ''}`} onClick={p.onNewChat}>
+          <PlusIcon />
           <span className="item-text">New chat</span>
           <kbd>{mod()}N</kbd>
         </button>

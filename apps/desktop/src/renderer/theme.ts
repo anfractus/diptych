@@ -36,7 +36,7 @@ function frame(): Frame | undefined {
 }
 
 export function savedTheme(): Theme {
-  return read(THEME_KEY) === 'dark' ? 'dark' : 'light';
+  return read(THEME_KEY) === 'light' ? 'light' : 'dark';
 }
 
 /**

@@ -13,7 +13,7 @@ import { ChatView } from './ChatView.js';
 import { ExtensionsView, useCatalog, type ExtBusy } from './Extensions.js';
 import { FilesPane } from './FilesPane.js';
 import { Home, NoTerminal } from './Home.js';
-import { Logo, PanelIcon, ToneIcon } from './icons.js';
+import { BackIcon, ForwardIcon, Logo, PanelIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { Sidebar, type CoreSetup } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
@@ -27,6 +27,15 @@ type MainView = { kind: 'home' } | { kind: 'chat' } | { kind: 'terminal'; ref: T
 type View = MainView | { kind: 'files'; back: MainView };
 
 const activityOf = (v: View): Activity => (v.kind === 'files' ? 'terminal' : v.kind);
+
+/** A place back and forward go to: a view, and for a chat which one. The file view is not one. */
+interface Place {
+  view: MainView;
+  chatId: string | null;
+}
+const placeKey = (p: Place): string => (p.view.kind === 'chat' ? `chat:${p.chatId}` : JSON.stringify(p.view));
+/** How many places back are kept. */
+const HISTORY = 50;
 /** The file view, with the last preview or diff kept, since those are sent only when they change. */
 interface FilesShown {
   state: FilesState;
@@ -518,6 +527,87 @@ export function App() {
   const activity = activityOf(view);
   const sideShown = activity !== 'home' && !sideHidden;
 
+  // ---------- Back and forward ----------
+  // Every new place goes on the way back and clears the way forward; going back or
+  // forward moves between the two without adding to them.
+  const history = useRef<{ back: Place[]; forward: Place[]; at: Place | null; moving: boolean }>({ back: [], forward: [], at: null, moving: false });
+  const [, setHistoryTick] = useState(0);
+  const place: Place | null = view.kind === 'files' ? null : { view, chatId: view.kind === 'chat' ? current.id : null };
+  const placeNow = place ? placeKey(place) : null;
+  useEffect(() => {
+    const h = history.current;
+    if (!place || (h.at && placeKey(h.at) === placeNow)) return;
+    if (h.moving) h.moving = false;
+    else {
+      if (h.at) h.back = [...h.back, h.at].slice(-HISTORY);
+      h.forward = [];
+    }
+    h.at = place;
+    setHistoryTick((n) => n + 1);
+  }, [placeNow]);
+
+  const go = useCallback(
+    (step: -1 | 1) => {
+      const h = history.current;
+      const to = (step < 0 ? h.back : h.forward).at(-1);
+      if (!to || !h.at) return;
+      if (step < 0) {
+        h.back = h.back.slice(0, -1);
+        h.forward = [...h.forward, h.at];
+      } else {
+        h.forward = h.forward.slice(0, -1);
+        h.back = [...h.back, h.at];
+      }
+      h.moving = true;
+      setHistoryTick((n) => n + 1);
+      const v = to.view;
+      if (v.kind === 'chat') {
+        const id = to.chatId;
+        if (id === currentIdRef.current) setView({ kind: 'chat' });
+        else if (id && chats.some((c) => c.id === id)) {
+          api.chat.call('chat.get', { id }).then(
+            (snap) => showChat(snap.chat, snap.streaming),
+            (err: Error) => {
+              h.moving = false;
+              notify(err.message, 'error');
+            },
+          );
+        } else newChat(); // A new chat never sent, or one deleted since.
+      } else if (v.kind === 'terminal') {
+        const ref = v.ref;
+        const known = ref && groups.some((g) => g.machine === ref.machine && g.terminals.some((t) => t.id === ref.id));
+        setView({ kind: 'terminal', ref: known ? ref : null });
+      } else setView(v);
+    },
+    [chats, groups, newChat, notify, showChat],
+  );
+  const canBack = history.current.back.length > 0;
+  const canForward = history.current.forward.length > 0;
+
+  // Alt+← and Alt+→ (⌘[ and ⌘] on macOS), and the mouse's back and forward buttons.
+  // A terminal keeps the keys: many shells move by word with Alt and the arrows.
+  useEffect(() => {
+    const mac = api.platform === 'darwin';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.shiftKey || e.ctrlKey || (mac ? e.altKey || !e.metaKey : e.metaKey || !e.altKey)) return;
+      const step = e.key === (mac ? '[' : 'ArrowLeft') ? -1 : e.key === (mac ? ']' : 'ArrowRight') ? 1 : 0;
+      if (!step || (document.activeElement instanceof Element && document.activeElement.closest('.xterm'))) return;
+      e.preventDefault();
+      go(step);
+    };
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      go(e.button === 3 ? -1 : 1);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mouseup', onMouse);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onMouse);
+    };
+  }, [go]);
+
   /** A section from the strip on the left; the open one again shows or hides its list. */
   const pick = (a: Activity) => {
     if (a === activity && a !== 'home') {
@@ -565,23 +655,31 @@ export function App() {
     <div className={`app${sideShown ? '' : ' side-hidden'}`}>
       <header className="titlebar">
         <div className="tb-side">
-          <span className="tb-logo">
-            <Logo />
-          </span>
-          {sideShown ? (
-            <>
-              <span className="brand-name">Diptych</span>
-              <button type="button" className="icon side-toggle" onClick={() => setSideHidden(true)} title="Hide the sidebar" aria-label="Hide the sidebar">
-                <PanelIcon />
-              </button>
-            </>
-          ) : activity !== 'home' ? (
-            <button type="button" className="icon side-show" onClick={() => setSideHidden(false)} title="Show the sidebar" aria-label="Show the sidebar">
+          <span className="brand-name">Diptych</span>
+          {/* Right after the name, whether the sidebar is shown or not; Home has none. */}
+          {activity !== 'home' ? (
+            <button
+              type="button"
+              className={`icon ${sideShown ? 'side-toggle' : 'side-show'}`}
+              onClick={() => setSideHidden(sideShown)}
+              title={sideShown ? 'Hide the sidebar' : 'Show the sidebar'}
+              aria-label={sideShown ? 'Hide the sidebar' : 'Show the sidebar'}
+            >
               <PanelIcon />
             </button>
           ) : null}
+          <span className="tb-nav">
+            <button type="button" className="icon nav-back" onClick={() => go(-1)} disabled={!canBack} aria-label="Back">
+              <BackIcon size={18} />
+            </button>
+            <button type="button" className="icon nav-forward" onClick={() => go(1)} disabled={!canForward} aria-label="Forward">
+              <ForwardIcon size={18} />
+            </button>
+          </span>
         </div>
-        <div className="tb-main" ref={setBarSlot} />
+        <div className="tb-main">
+          <div className="tb-slot" ref={setBarSlot} />
+        </div>
       </header>
       <ActivityBar activity={activity} onPick={pick} />
       <BarSlot.Provider value={barSlot}>

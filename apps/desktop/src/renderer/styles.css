@@ -60,7 +60,7 @@
   --r-inner: 6px;
   --r-tiny: 4px;
   --side-width: 248px;
-  --activity-width: 60px;
+  --activity-width: 50px;
   --gap: 8px;
   /* The window's top row; the main process sizes the system's buttons to it. */
   --titlebar: 46px;
@@ -253,9 +253,15 @@ kbd {
  */
 .app > .view {
   margin: 0;
-  border-right: 0;
-  border-bottom: 0;
-  border-radius: var(--r-panel) 0 0 var(--r-panel);
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* With no sidebar (as on Home) a line the whole width of the window sets the top
+   row off, drawn on the panel so the window's buttons do not cover it. */
+.app.side-hidden > .view {
+  border-top-width: 1px;
 }
 
 /*
@@ -267,7 +273,6 @@ kbd {
   display: flex;
   min-width: 0;
   height: var(--titlebar);
-  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
   user-select: none;
   -webkit-app-region: drag;
 }
@@ -285,42 +290,58 @@ kbd {
   padding: 0 10px 0 0;
 }
 
-/* The mark over the strip of sections, the name over the sidebar, in line with its items' icons. */
-.tb-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: var(--activity-width);
-}
-
+/* The name starts over the strip of sections, in line with its icons. */
 .tb-side .brand-name {
-  margin-left: 20px;
+  margin-left: 14px;
 }
 
+/* With the sidebar hidden the name stays where it was. The top row is then one
+   surface, the strip takes the panel's color, and its line starts below the row. */
 .app.side-hidden .tb-side {
   width: auto;
-  padding: 0;
+  padding-right: 18px;
+  background: var(--panel);
 }
 
-/* The window's buttons are where the mark would be. */
+.app.side-hidden .tb-main {
+  border-left: 0;
+}
+
+.app.side-hidden .activity {
+  background: var(--panel);
+  box-shadow: inset 0 1px var(--line);
+}
+
+/* The window's buttons are over the strip. */
 :root[data-platform='darwin'] .tb-side {
   padding-left: 84px;
-}
-
-:root[data-platform='darwin'] .tb-logo {
-  display: none;
 }
 
 :root[data-platform='darwin'] .tb-side .brand-name {
   margin-left: 0;
 }
 
+/*
+ * Over the main panel the top row is the panel's own: one flat surface from the
+ * window's top down, set off from the sidebar by a single line.
+ */
 .tb-main {
   display: flex;
+  align-items: center;
   flex: 1;
   min-width: 0;
+  /* The system's window buttons sit over its right end (its left on macOS, where this is 0). */
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  border-left: 1px solid var(--line);
+  background: var(--panel);
   container-type: inline-size;
+}
+
+.tb-slot {
+  display: flex;
+  align-self: stretch;
+  flex: 1;
+  min-width: 0;
 }
 
 /* In a narrow window the section's name goes first; its icon still says where you are. */
@@ -356,12 +377,13 @@ kbd {
   gap: 8px;
   flex: 1 1 0;
   min-width: 0;
-  font-size: 12.5px;
-  color: var(--muted);
+  font-size: 13.5px;
+  color: var(--text-2);
 }
 
+/* Where you are is said in words; the strip's highlighted icon says the rest. */
 .crumbs .crumb-icon {
-  color: var(--muted);
+  display: none;
 }
 
 .crumb,
@@ -381,14 +403,10 @@ kbd {
   flex: 0 1 auto;
   min-width: 0;
   margin: 0;
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-inner);
-  background: var(--raised);
-  box-shadow: var(--shadow-xs);
+  padding: 0;
   color: var(--text);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13.5px;
+  font-weight: 400;
   line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
@@ -627,16 +645,11 @@ kbd {
   align-items: center;
   justify-content: space-between;
   min-height: 0;
-  padding: 0 0 12px;
+  padding: 6px 0 12px;
 }
 
-.app:not(.side-hidden) .activity,
-.app:not(.side-hidden) .tb-logo {
-  box-shadow: inset -1px 0 var(--line);
-}
-
-.app:not(.side-hidden) .tb-logo {
-  align-self: stretch;
+.app:not(.side-hidden) .activity {
+  box-shadow: inset -1px 0 var(--line), inset 0 1px var(--line);
 }
 
 .act-group {
@@ -651,8 +664,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--r-ctl);
@@ -670,10 +683,10 @@ kbd {
   color: var(--text);
 }
 
+/* The open section: a soft patch behind its icon, with no line or shadow, and the icon in full. */
 .act.active {
-  background: var(--active);
-  border-color: var(--line);
-  box-shadow: var(--shadow-xs);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-radius: 10px;
   color: var(--text);
 }
 
@@ -750,12 +763,16 @@ kbd {
 
 /* ---------- The sidebar ---------- */
 
+/* A line under the top row sets the strip and the sidebar off from it, as lines do elsewhere.
+   The first row is in line with the strip's first button: the strip's 6px above it, and half
+   the difference between the button (38px) and a row (34px). */
 .side {
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  padding: 0 10px 12px;
+  padding: 8px 10px 12px;
+  box-shadow: inset 0 1px var(--line);
 }
 
 .logo {
@@ -768,8 +785,37 @@ kbd {
   letter-spacing: -0.01em;
 }
 
-.side-toggle {
-  margin-left: auto;
+/* The sidebar's button sits right after the name, then back and forward. */
+.tb-side :is(.side-toggle, .side-show) {
+  flex: none;
+  margin-left: 8px;
+}
+
+.tb-nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.brand-name + .tb-nav {
+  margin-left: 8px;
+}
+
+/* Clear to see: the way there is in full, a way not there is dimmed but still visible. */
+.tb-nav .icon {
+  color: var(--text);
+}
+
+.tb-nav .icon svg {
+  stroke-width: 1.6;
+}
+
+.tb-nav .icon:disabled {
+  background: transparent;
+  color: var(--faint);
+  cursor: default;
 }
 
 .side-scroll {
@@ -791,11 +837,9 @@ kbd {
   height: 30px;
   margin: 8px 0 2px;
   padding: 0 2px 0 10px;
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--faint);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .group-label {
@@ -849,13 +893,13 @@ kbd {
   align-items: center;
   gap: 9px;
   width: 100%;
-  height: 32px;
+  height: 34px;
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--r-ctl);
   background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
+  color: var(--text);
+  font-size: 14px;
   text-align: left;
 }
 
@@ -868,19 +912,25 @@ kbd {
   color: var(--text);
 }
 
+/* The chosen item is a flat patch, with no line or shadow of its own. */
 .item.active {
   background: var(--active);
-  border-color: var(--line);
-  box-shadow: var(--shadow-xs);
   color: var(--text);
-  font-weight: 500;
 }
 
 .item.new-chat {
   flex: none;
 }
 
+/* The shortcut is a quiet note at the end of the row, not a key cap. */
 .item.new-chat kbd {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: 400 12px var(--sans);
+  color: var(--muted);
   margin-left: auto;
 }
 
