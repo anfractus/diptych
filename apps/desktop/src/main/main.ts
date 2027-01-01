@@ -171,7 +171,9 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
   const name = cleanText(terminalName(t));
   const where = t.machine ? ` on ${t.machine}` : '';
   const what = describeActivity(status);
-  const focused = Boolean(win && !win.isDestroyed() && win.isFocused());
+  // A minimized window is never in front, whatever focus it last had: minimized from code while
+  // another program was in front, Windows still calls it focused.
+  const focused = Boolean(win && !win.isDestroyed() && win.isFocused() && !win.isMinimized());
   const now = Date.now();
   const tell = alertFor({ shown, focused, supported: Notification.isSupported(), lastAlert, now });
   if (tell.notice) send('notice', { text: `"${name}"${where}: ${what}`, tone: status.state === 'done' ? 'ok' : status.state === 'error' ? 'error' : 'info' });
