@@ -3,9 +3,9 @@ import { ProviderLogo } from './ProviderLogo.js';
 // comes as counts only. A key typed here goes to the main process once and
 // is never shown again, here or anywhere.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Effort, ExtensionInfo } from '@diptych/protocol/types.js';
-import { SETTINGS_PAGES, type AccountsState, type SettingsPageId } from '../shared/api.js';
-import { ChatIcon, CloseIcon, CodeIcon, ContrastIcon, ExternalIcon, FlagIcon, GridIcon, HelpIcon, KeyIcon, Logo, ReceiptIcon, StarIcon } from './icons.js';
+import type { AccountEntry, Effort, ExtensionInfo } from '@diptych/protocol/types.js';
+import { SETTINGS_PAGES, type AccountsState, type SettingsPageId, type SignInOptions } from '../shared/api.js';
+import { ChatIcon, CloseIcon, CodeIcon, ContrastIcon, ExternalIcon, FlagIcon, GridIcon, HelpIcon, KeyIcon, Logo, PlusIcon, ReceiptIcon, StarIcon } from './icons.js';
 import { ISSUES_URL, Overview, useUsage, type Go } from './Overview.js';
 import { settingsApi as api } from './settings-api.js';
 import { useTheme, type Theme } from './theme.js';
@@ -197,6 +197,108 @@ function SignInAccount({ ext, signingIn, busyElsewhere }: { ext: ExtensionInfo; 
           </>
         ) : (
           <button type="button" className="primary" onClick={() => void signIn()} disabled={busyElsewhere}>
+            {label}
+          </button>
+        )}
+      </div>
+      <Status note={note} />
+    </section>
+  );
+}
+
+/** An extension that takes several accounts: each one listed, one of them in use. */
+function ManyAccounts({ ext, signingIn, busyElsewhere }: { ext: ExtensionInfo; signingIn: boolean; busyElsewhere: boolean }) {
+  const [note, setNote] = useState<Note | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const list = ext.accounts ?? [];
+  const label = ext.auth.type === 'signin' ? ext.auth.label : 'Sign in';
+  const name = (a: AccountEntry) => a.account ?? 'An account';
+
+  const signIn = async (options: SignInOptions) => {
+    setNote({ text: options.add ? 'Sign in to another account in your browser: choose it there. This window waits for it.' : 'Finish signing in in your browser. This window waits for it.', tone: 'info' });
+    try {
+      const r = await api.signIn(ext.id, options);
+      setNote({ text: r.message, tone: r.ok ? 'ok' : 'error' });
+    } catch (err) {
+      setNote({ text: (err as Error).message, tone: 'error' });
+    }
+  };
+
+  const act = async (work: () => Promise<string>) => {
+    setConfirming(null);
+    setBusy(true);
+    try {
+      setNote({ text: await work(), tone: 'ok' });
+    } catch (err) {
+      setNote({ text: (err as Error).message, tone: 'error' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const locked = busy || signingIn;
+  return (
+    <section className="account" aria-label={ext.name}>
+      <div className="account-head">
+        <h3 className="account-brand"><ProviderLogo id={ext.id} mark={ext.mark} />{ext.name}</h3>
+        <Pill on={ext.status.configured}>{signingIn ? 'Signing in…' : list.length > 1 ? `${list.length} accounts` : ext.status.configured ? 'Signed in' : list.length ? 'Not ready' : 'Not connected'}</Pill>
+      </div>
+      <p className="account-text">
+        {list.length
+          ? 'Replies are written with the account in use. Another one takes over from the next message.'
+          : `${ext.description} You sign in in your browser; the app never sees your password. You can add more than one account.`}
+      </p>
+      {list.length ? (
+        <ul className="acct-list" aria-label={`${ext.name} accounts`}>
+          {list.map((a) => (
+            <li key={a.id} className={`acct-row${a.active ? ' active' : ''}`} aria-label={name(a)}>
+              <span className={`acct-mark${a.active ? ' on' : a.configured ? '' : ' warn'}`} aria-hidden="true" />
+              <span className="acct-who">
+                <span className="acct-name">{name(a)}</span>
+                <span className={`acct-detail${a.configured ? '' : ' warn'}`}>{a.detail ?? (a.configured ? 'Signed in' : 'Not ready')}</span>
+              </span>
+              <span className="acct-actions">
+                {a.active && a.configured ? <Pill on>In use</Pill> : null}
+                {!a.configured ? (
+                  <button type="button" className="secondary small" disabled={locked || busyElsewhere} onClick={() => void signIn({ account: a.id })}>
+                    Sign in again
+                  </button>
+                ) : !a.active ? (
+                  <button type="button" className="secondary small" disabled={locked} onClick={() => void act(() => api.useAccount(ext.id, a.id))}>
+                    Use
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={confirming === a.id ? 'danger small' : 'secondary small'}
+                  disabled={locked}
+                  onClick={() => (confirming === a.id ? void act(() => api.signOut(ext.id, a.id)) : setConfirming(a.id))}
+                  onBlur={() => setConfirming(null)}
+                  aria-label={confirming === a.id ? `Sign out of ${name(a)}?` : `Sign out of ${name(a)}`}
+                >
+                  {confirming === a.id ? 'Sign out?' : 'Sign out'}
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="account-actions">
+        {signingIn ? (
+          <>
+            <span className="signin-wait">Waiting for the browser…</span>
+            <button type="button" className="secondary" onClick={() => void api.cancelSignIn().catch((err: Error) => setNote({ text: err.message, tone: 'error' }))}>
+              Cancel
+            </button>
+          </>
+        ) : list.length ? (
+          <button type="button" className="secondary" disabled={busy || busyElsewhere} onClick={() => void signIn({ add: true })}>
+            <PlusIcon size={14} />
+            Add another account
+          </button>
+        ) : (
+          <button type="button" className="primary" disabled={busyElsewhere} onClick={() => void signIn({})}>
             {label}
           </button>
         )}
@@ -613,6 +715,8 @@ export function SettingsPage() {
           {state.extensions.map((ext) =>
             ext.auth.type === 'apiKey' ? (
               <KeyAccount key={ext.id} ext={ext} />
+            ) : ext.auth.type === 'signin' && ext.auth.multipleAccounts ? (
+              <ManyAccounts key={ext.id} ext={ext} signingIn={state.signingIn === ext.id} busyElsewhere={Boolean(state.signingIn) && state.signingIn !== ext.id} />
             ) : ext.auth.type === 'signin' ? (
               <SignInAccount key={ext.id} ext={ext} signingIn={state.signingIn === ext.id} busyElsewhere={Boolean(state.signingIn) && state.signingIn !== ext.id} />
             ) : (

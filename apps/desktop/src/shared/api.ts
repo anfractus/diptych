@@ -234,6 +234,12 @@ export interface AccountsState {
   version: string;
 }
 
+/** For an extension that takes several accounts: `add` signs in to another one, `account` to that one again. */
+export interface SignInOptions {
+  account?: string;
+  add?: boolean;
+}
+
 /** How a sign-in ended. */
 export interface SignInResult {
   ok: boolean;
@@ -254,9 +260,12 @@ export interface SettingsApi {
   onPage(fn: (page: SettingsPageId) => void): () => void;
   /** Saves a key. It goes to the service once and is never sent back. Answers with what to tell the user. */
   setKey(extension: string, key: string): Promise<string>;
-  signIn(extension: string): Promise<SignInResult>;
+  signIn(extension: string, options?: SignInOptions): Promise<SignInResult>;
   cancelSignIn(): Promise<void>;
-  signOut(extension: string): Promise<string>;
+  /** Signs out of the account in use, or of `account`. Answers with what to tell the user. */
+  signOut(extension: string, account?: string): Promise<string>;
+  /** Puts another of an extension's accounts in use: replies are written with it from the next one. */
+  useAccount(extension: string, account: string): Promise<string>;
   /** Closes the settings and opens the Extensions section of the window. */
   showExtensions(): void;
   save(patch: PreferencesPatch): Promise<Settings>;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {
+  ACCOUNT_ID,
   EXTENSION_ID,
   LineSplitter,
   PROTOCOL,
@@ -25,7 +26,7 @@ import {
 import { loadCredentials, loadSettings, saveCredentials, saveSettings, takeStoreWarnings } from '../core/store.js';
 import type { Credentials, ProviderId, StoredSettings } from '../core/types.js';
 import { ProviderError } from '../core/types.js';
-import { ACCOUNT_ID, Extensions } from '../extensions/registry.js';
+import { Extensions } from '../extensions/registry.js';
 import { CHAT_ID, Chats } from './chats.js';
 import { checkFiles, MAX_BASE64 } from '../core/files.js';
 import { errorLocation, log, rotateLog } from './log.js';

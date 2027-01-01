@@ -76,8 +76,6 @@ interface Stream {
 
 /** The account kept before an extension took several has this id. */
 const FIRST_ACCOUNT = 'first';
-/** How apps name one of an extension's accounts. */
-export const ACCOUNT_ID = /^[a-z0-9]{1,32}$/;
 const newAccountId = () => randomBytes(6).toString('hex');
 
 /** Whether apps list an account: one that can chat, or one to sign in to again. */

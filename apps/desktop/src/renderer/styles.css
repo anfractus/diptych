@@ -3611,6 +3611,78 @@ kbd {
 }
 
 .money-text,
+/* The accounts of an extension that takes several, one of them in use. */
+.acct-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-ctl);
+}
+
+.acct-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 8px 8px 12px;
+}
+
+.acct-row + .acct-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.acct-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--faint);
+  border-radius: 50%;
+}
+
+.acct-mark.on {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.acct-mark.warn {
+  border-color: var(--warn);
+}
+
+.acct-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.acct-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acct-detail {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acct-detail.warn {
+  color: var(--warn);
+}
+
+.acct-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
 .signin-wait {
   font-size: 12.5px;
   color: var(--muted);

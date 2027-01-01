@@ -335,9 +335,10 @@ function registerRequests(): void {
   // The settings page, and nothing else.
   handle('settings:state', () => accounts.state(), fromSettings);
   handle('settings:key', (extension, key) => accounts.setKey(check.extensionId(extension), check.apiKey(key)), fromSettings);
-  handle('settings:sign-in', (extension) => accounts.signIn(check.extensionId(extension)), fromSettings);
+  handle('settings:sign-in', (extension, options) => accounts.signIn(check.extensionId(extension), check.signInOptions(options)), fromSettings);
   handle('settings:cancel-sign-in', () => accounts.cancelSignIn(), fromSettings);
-  handle('settings:sign-out', (extension) => accounts.signOut(check.extensionId(extension)), fromSettings);
+  handle('settings:sign-out', (extension, account) => accounts.signOut(check.extensionId(extension), account === undefined ? undefined : check.accountId(account)), fromSettings);
+  handle('settings:use-account', (extension, account) => accounts.useAccount(check.extensionId(extension), check.accountId(account)), fromSettings);
   handle('settings:save', (patch) => accounts.save(check.preferencesPatch(patch)), fromSettings);
   handle('settings:usage', () => accounts.usage(), fromSettings);
   listen('settings:open-link', (url) => openExternal(url), fromSettings);

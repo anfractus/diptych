@@ -30,9 +30,10 @@ const api: SettingsApi = {
     };
   },
   setKey: (extension, key) => invoke('settings:key', extension, key),
-  signIn: (extension) => invoke('settings:sign-in', extension),
+  signIn: (extension, options) => invoke('settings:sign-in', extension, options),
   cancelSignIn: () => invoke('settings:cancel-sign-in'),
-  signOut: (extension) => invoke('settings:sign-out', extension),
+  signOut: (extension, account) => invoke('settings:sign-out', extension, account),
+  useAccount: (extension, account) => invoke('settings:use-account', extension, account),
   showExtensions: () => ipcRenderer.send('settings:show-extensions'),
   save: (patch) => invoke('settings:save', patch),
   usage: () => invoke('settings:usage'),

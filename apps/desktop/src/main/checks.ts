@@ -4,7 +4,8 @@
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import { ATTACH_LIMITS } from '@diptych/protocol/attachments.js';
 import { EXTENSION_ID } from '@diptych/protocol/extension.js';
-import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type PreferencesPatch, type SettingsPageId, type WindowTheme } from '../shared/api.js';
+import { ACCOUNT_ID } from '@diptych/protocol/rpc.js';
+import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type PreferencesPatch, type SettingsPageId, type SignInOptions, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -124,6 +125,23 @@ export function webLink(v: unknown): string | undefined {
 export function extensionId(v: unknown): string {
   if (typeof v === 'string' && EXTENSION_ID.test(v)) return v;
   throw new BadRequest('Bad extension.');
+}
+
+/** One of an extension's accounts, as the service names it. */
+export function accountId(v: unknown): string {
+  if (typeof v === 'string' && ACCOUNT_ID.test(v)) return v;
+  throw new BadRequest('Bad account.');
+}
+
+/** How to sign in: to another account, to one again, or as usual. */
+export function signInOptions(v: unknown): SignInOptions {
+  if (v === undefined || v === null) return {};
+  if (typeof v !== 'object' || Array.isArray(v)) throw new BadRequest('Bad sign-in.');
+  const o = v as Record<string, unknown>;
+  if (Object.keys(o).some((k) => k !== 'account' && k !== 'add')) throw new BadRequest('Bad sign-in.');
+  if (o.add !== undefined && typeof o.add !== 'boolean') throw new BadRequest('Bad sign-in.');
+  if (o.add && o.account !== undefined) throw new BadRequest('Bad sign-in.');
+  return { ...(o.account === undefined ? {} : { account: accountId(o.account) }), ...(o.add ? { add: true } : {}) };
 }
 
 /** A key as typed or pasted: one line, no spaces. Nothing here shows it, logs it or puts it in a message. */

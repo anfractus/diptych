@@ -22,6 +22,9 @@ import type {
 /** Bumped when a change would break apps built for an older service. */
 export const PROTOCOL = 2;
 
+/** How apps name one of an extension's accounts (`ExtensionInfo.accounts`). */
+export const ACCOUNT_ID = /^[a-z0-9]{1,32}$/;
+
 export const RpcErrorCode = {
   ParseError: -32700,
   InvalidRequest: -32600,

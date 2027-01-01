@@ -154,6 +154,15 @@ test('The chat bridge refuses other requests before reaching the service', async
 test('Keys and preferences from the settings window are checked', () => {
   for (const id of ['anfractus.deepseek', 'someone.thing-2']) assert.equal(check.extensionId(id), id);
   for (const id of ['deepseek', '', null, 1, '__proto__', '../x.y', 'a.b.c', 'A.b', 'a.b ']) assert.throws(() => check.extensionId(id), check.BadRequest, String(id));
+  // One of an extension's accounts, and how to sign in.
+  for (const id of ['first', '0a1b2c3d4e5f']) assert.equal(check.accountId(id), id);
+  for (const id of ['', 'A1', 'a b', 'x'.repeat(33), '../a', null, 7]) assert.throws(() => check.accountId(id), check.BadRequest, String(id));
+  assert.deepEqual(check.signInOptions(undefined), {});
+  assert.deepEqual(check.signInOptions({}), {});
+  assert.deepEqual(check.signInOptions({ add: true }), { add: true });
+  assert.deepEqual(check.signInOptions({ add: false }), {});
+  assert.deepEqual(check.signInOptions({ account: 'first' }), { account: 'first' });
+  for (const bad of ['add', [], { add: 'yes' }, { account: 'first', add: true }, { account: 'A' }, { url: 'x' }]) assert.throws(() => check.signInOptions(bad), check.BadRequest, JSON.stringify(bad));
   assert.equal(check.apiKey('  sk-abc123  '), 'sk-abc123');
   const secret = 'sk-very-secret-value';
   // A pasted key often ends with a new line.
