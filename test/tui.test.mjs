@@ -4,8 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import React from 'react';
+import { render } from 'ink';
 import { parseCommand } from '../packages/tui/dist/commands.js';
 import { readAttachment } from '../packages/tui/dist/attachments.js';
+import { TextInput } from '../packages/tui/dist/ui/TextInput.js';
 import { findExtension, formatCost, providerLook } from '../packages/protocol/dist/index.js';
 
 test('Commands are parsed', () => {
@@ -94,4 +98,51 @@ test('Commands find an extension by its id, its short name or the name it shows'
   // Chats from before extensions still show their provider's name.
   assert.deepEqual(providerLook('anfractus.deepseek', []), { name: 'DeepSeek', mark: 'D' });
   assert.equal(providerLook('someone.gone', []).name, 'gone');
+});
+
+test('The message box keeps typing after what it holds, whether a message was sent or refused', async () => {
+  // A terminal for Ink to draw in and read keys from.
+  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+  const stdout = Object.assign(new PassThrough(), { columns: 60, rows: 10 });
+  stdout.resume();
+  const values = [];
+  let refuse = true;
+  function Box() {
+    const [value, setValue] = React.useState('');
+    const change = (v) => {
+      values.push(v);
+      setValue(v);
+    };
+    // Refused, the message stays in the box to send later; sent, the box is cleared.
+    const submit = () => {
+      if (!refuse) change('');
+    };
+    return React.createElement(TextInput, { value, onChange: change, onSubmit: submit, focus: true, width: 50 });
+  }
+  const app = render(React.createElement(Box), { stdin, stdout, exitOnCtrlC: false, patchConsole: false });
+  const press = async (s) => {
+    stdin.write(s);
+    await new Promise((r) => setTimeout(r, 60));
+  };
+  try {
+    await press('Hello?');
+    await press('\r');
+    await press(' more');
+    assert.equal(values.at(-1), 'Hello? more', 'after a refused message, typing goes after it');
+    // Its own edits still follow the cursor: ctrl+a, then a character at the start.
+    await press('\x01');
+    await press('>');
+    assert.equal(values.at(-1), '>Hello? more');
+    await press('\x05');
+    await press('!');
+    assert.equal(values.at(-1), '>Hello? more!');
+
+    refuse = false;
+    await press('\r');
+    assert.equal(values.at(-1), '', 'a sent message leaves the box empty');
+    await press('next');
+    assert.equal(values.at(-1), 'next');
+  } finally {
+    app.unmount();
+  }
 });

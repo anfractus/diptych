@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Text, useInput } from 'ink';
 import { isMouseInput } from '../terminal/mouse.js';
 import chalk from 'chalk';
@@ -25,7 +25,22 @@ export function visibleInputLines(value: string, width: number, maxLines: number
 
 export function TextInput({ value, onChange, onSubmit, focus, width, maxLines = 5, mask, placeholder }: Props) {
   const [cursor, setCursor] = useState(value.length);
-  const pos = Math.min(cursor, value.length);
+  // The value this input last produced. Any other value was set from outside (cleared
+  // after sending, a refused message left to send later, a command recalled), and the
+  // cursor goes to its end, so what is typed next follows it.
+  const own = useRef(value);
+  const outside = value !== own.current;
+  const pos = outside ? value.length : Math.min(cursor, value.length);
+  useEffect(() => {
+    if (value === own.current) return;
+    own.current = value;
+    setCursor(value.length);
+  }, [value]);
+  const edit = (next: string, at: number) => {
+    own.current = next;
+    onChange(next);
+    setCursor(at);
+  };
 
   useInput(
     (input, key) => {
@@ -35,38 +50,28 @@ export function TextInput({ value, onChange, onSubmit, focus, width, maxLines = 
       if (key.tab || key.escape || key.upArrow || key.downArrow || key.pageUp || key.pageDown) return;
 
       if (key.return) {
-        if (key.meta) {
-          onChange(value.slice(0, pos) + '\n' + value.slice(pos));
-          setCursor(pos + 1);
-          return;
-        }
+        if (key.meta) return edit(value.slice(0, pos) + '\n' + value.slice(pos), pos + 1);
+        // What the box shows next is up to the one it is sent to (see above).
         onSubmit(value);
-        setCursor(0);
         return;
       }
       if (key.leftArrow) return setCursor(Math.max(0, pos - 1));
       if (key.rightArrow) return setCursor(Math.min(value.length, pos + 1));
       if (key.ctrl && input === 'a') return setCursor(0);
       if (key.ctrl && input === 'e') return setCursor(value.length);
-      if (key.ctrl && input === 'u') {
-        onChange(value.slice(pos));
-        return setCursor(0);
-      }
+      if (key.ctrl && input === 'u') return edit(value.slice(pos), 0);
       if (key.ctrl && input === 'w') {
         const before = value.slice(0, pos).replace(/\S+\s*$/, '');
-        onChange(before + value.slice(pos));
-        return setCursor(before.length);
+        return edit(before + value.slice(pos), before.length);
       }
       if (key.backspace || key.delete) {
         if (pos === 0) return;
-        onChange(value.slice(0, pos - 1) + value.slice(pos));
-        return setCursor(pos - 1);
+        return edit(value.slice(0, pos - 1) + value.slice(pos), pos - 1);
       }
       if (key.ctrl || key.meta || !input) return;
       // Keep line breaks in pasted text (\r\n → \n).
       const text = input.replace(/\r\n?/g, '\n');
-      onChange(value.slice(0, pos) + text + value.slice(pos));
-      setCursor(pos + text.length);
+      edit(value.slice(0, pos) + text + value.slice(pos), pos + text.length);
     },
     { isActive: focus },
   );
