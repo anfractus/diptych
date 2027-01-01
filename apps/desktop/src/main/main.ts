@@ -322,6 +322,7 @@ function registerRequests(): void {
   listen('term:refresh', () => terminals().refresh());
   handle('term:create', (machine, cols, rows, folder) => terminals().create(check.machine(machine), check.size(cols, rows), check.optionalPath(folder)));
   handle('term:pick-folder', (cols, rows) => pickTerminalFolder(check.size(cols, rows)));
+  handle('term:branches', (machine, folders) => terminals().branches(check.machine(machine), check.folders(folders)));
   handle('term:attach', (seq, ref, cols, rows) => terminals().attach(check.seq(seq), check.termRef(ref), check.size(cols, rows)));
   listen('term:input', (data, binary) => terminals().input(check.text(data), binary === true));
   listen('term:resize', (cols, rows) => terminals().resize(check.size(cols, rows)));
@@ -491,10 +492,10 @@ function openSettings(page?: SettingsPageId): void {
   void view.webContents.loadURL(DEV_URL ? `${DEV_URL}/${SETTINGS_PAGE}${at}` : `${ORIGIN}/${SETTINGS_PAGE}${at}`);
 }
 
-/** A new workspace: a folder chosen in the system's dialog, and a terminal there. */
+/** A new space: a folder chosen in the system's dialog, and a terminal there. */
 async function pickTerminalFolder(size: { cols: number; rows: number }): Promise<TermRef | null> {
   if (!win || win.isDestroyed()) return null;
-  const picked = await dialog.showOpenDialog(win, { title: 'Open a workspace', buttonLabel: 'Open', defaultPath: os.homedir(), properties: ['openDirectory'] });
+  const picked = await dialog.showOpenDialog(win, { title: 'Open a space', buttonLabel: 'Open', defaultPath: os.homedir(), properties: ['openDirectory'] });
   const folder = picked.canceled ? undefined : picked.filePaths[0];
   return folder ? terminals().create(undefined, size, folder) : null;
 }

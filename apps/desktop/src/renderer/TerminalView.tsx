@@ -10,7 +10,8 @@ import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { terminalName } from '@diptych/client/terminal/names.js';
 import { HISTORY_LINES, type FilesKind } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, FolderIcon, TerminalIcon } from './icons.js';
+import { ChangesIcon, FolderIcon, PlusIcon, TerminalIcon } from './icons.js';
+import { TermDot, termKey } from './TerminalList.js';
 import type { Theme } from './theme.js';
 import { Bar } from './titlebar.js';
 
@@ -20,6 +21,12 @@ interface Props {
   termRef: TermRef;
   /** The terminal as listed now; undefined until the list has it. */
   info: Term | undefined;
+  /** The terminals of its space, as tabs above it, and the space's name. */
+  tabs: Term[];
+  space: string | undefined;
+  onOpenTerm: (ref: TermRef) => void;
+  /** A new terminal in the space's folder. */
+  onNewTab: () => void;
   onNotice: (text: string, tone: 'info' | 'ok' | 'error') => void;
   onClosed: () => void;
   /** Files or changes in the terminal's folder. */
@@ -82,7 +89,7 @@ const HIDE_CURSOR = '\x1b[?25l';
 
 const sameRef = (a: TermRef, b: TermRef) => a.id === b.id && a.machine === b.machine;
 
-export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles, theme }: Props) {
+export function TerminalView({ termRef, info, tabs, space, onOpenTerm, onNewTab, onNotice, onClosed, onOpenFiles, theme }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const termRefCurrent = useRef(termRef);
   termRefCurrent.current = termRef;
@@ -289,15 +296,41 @@ export function TerminalView({ termRef, info, onNotice, onClosed, onOpenFiles, t
   return (
     <main className="view terminal">
       <Bar>
-        <div className="crumbs">
+        <div className="crumbs term-crumbs">
           <TerminalIcon className="crumb-icon" />
-          <span className="crumb">{termRef.machine ?? 'This computer'}</span>
+          <span className="crumb" title={t?.cwd ? cleanText(t.cwd) : undefined}>
+            {space ? cleanText(space) : (termRef.machine ?? 'This computer')}
+          </span>
           <span className="slash">/</span>
-          <h1 className="title">
-            {activity ? <span className={`dot state-${activity.state}`} /> : null}
-            {name}
-          </h1>
-          {t?.cwd ? <span className="sub">{cleanText(t.cwd)}</span> : null}
+          <div className="term-tabs" role="tablist" aria-label="Terminals in this space">
+            {tabs.map((tab) => {
+              const on = termKey(tab) === termKey(termRef);
+              const tabName = cleanText(terminalName(tab));
+              return (
+                <button
+                  key={termKey(tab)}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={`term-tab${on ? ' active' : ''}`}
+                  title={tab.cwd ? `${tabName} · ${cleanText(tab.cwd)}` : tabName}
+                  onClick={() => (on ? undefined : onOpenTerm(tab.machine ? { machine: tab.machine, id: tab.id } : { id: tab.id }))}
+                >
+                  <TermDot t={tab} />
+                  {on ? <h1 className="term-tab-name">{tabName}</h1> : <span className="term-tab-name">{tabName}</span>}
+                </button>
+              );
+            })}
+            {tabs.length === 0 ? (
+              <h1 className="term-tab active">
+                {activity ? <span className={`dot state-${activity.state}`} /> : null}
+                <span className="term-tab-name">{name}</span>
+              </h1>
+            ) : null}
+            <button type="button" className="term-tab-new" onClick={onNewTab} title="New terminal in this space" aria-label="New terminal in this space">
+              <PlusIcon size={14} />
+            </button>
+          </div>
         </div>
         <div className="bar-right">
           {status ? <span className={`status state-${state}`}>{status}</span> : null}

@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js';
-import { Attachment, CoreErrorCode, coreMissingMessage, findCore, type CoreCommand, type CoreError, type ProgramStatus } from '@diptych/client/terminal/core.js';
+import { Attachment, CoreChannel, CoreErrorCode, coreMissingMessage, findCore, type CoreCommand, type CoreError, type ProgramStatus } from '@diptych/client/terminal/core.js';
+import { gitArgv } from '@diptych/client/files/git.js';
 import { addToUserPath, coreAsset, coreInstallDir, coreVersion, installCommand, installCore, INSTALL_GUIDE, putCoreOnPath, type InstallProgress } from '@diptych/client/terminal/install.js';
 import { CoreLink, listMachines, type Term, type TermRef } from '@diptych/client/terminal/link.js';
 import { folderOn } from '@diptych/client/files/browser.js';
-import { HISTORY_LINES, type AttachResult, type CoreAbsent, type TermEvent, type TermGroup, type Tone } from '../shared/api.js';
+import { HISTORY_LINES, type AttachResult, type CoreAbsent, type SpaceBranch, type TermEvent, type TermGroup, type Tone } from '../shared/api.js';
 import { folderPath } from './files.js';
 
 export interface HubHandlers {
@@ -27,6 +28,8 @@ const MACHINES_AGAIN_MS = 5000;
 /** Output is passed on in batches; a busy program writes many small pieces. */
 const BATCH_MS = 4;
 const BATCH_BYTES = 256 * 1024;
+/** Git, asked for a space's branch, is given this long. */
+const BRANCH_TIMEOUT_MS = 5000;
 
 const here = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
 
@@ -60,6 +63,8 @@ export class TerminalHub {
   private readonly looks: boolean;
   private installing: Promise<string> | null = null;
   private readonly links = new Map<string, CoreLink>();
+  /** Per machine, the connection git is asked about branches on, so it never holds up the list. */
+  private readonly gitChans = new Map<string, CoreChannel>();
   /** Per link and terminal, the newest status already seen, so each one is told once. */
   private readonly noted = new Map<string, Map<string, number>>();
   /** Per link, terminals already told about as waiting to run again. */
@@ -297,8 +302,43 @@ export class TerminalHub {
     }
   }
 
+  /**
+   * The branch checked out in each folder on a machine and how far it is from its upstream. Only
+   * reads: git names the branch and counts commits, and looks at no file in the folder.
+   */
+  async branches(machine: string | undefined, folders: string[]): Promise<SpaceBranch[]> {
+    const link = await this.link(machine);
+    let ch = this.gitChans.get(machine ?? '');
+    if (!ch?.open) {
+      ch = await CoreChannel.open(link.target(), { start: false });
+      this.gitChans.set(machine ?? '', ch);
+    }
+    const chan = ch;
+    const git = (cwd: string, args: string[]) =>
+      chan.request<{ exit_code?: number; stdout: string }>('command.run', { argv: gitArgv(args), cwd, timeout_ms: BRANCH_TIMEOUT_MS, max_output: 4096, env: { LC_ALL: 'C' } });
+    const out: SpaceBranch[] = [];
+    for (const folder of folders) {
+      try {
+        const head = await git(folder, ['symbolic-ref', '--short', '-q', 'HEAD']);
+        const branch = head.exit_code === 0 ? head.stdout.trim().slice(0, 200) : '';
+        if (!branch) {
+          out.push({ folder });
+          continue;
+        }
+        const counts = await git(folder, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']);
+        const m = counts.exit_code === 0 ? /^(\d+)\s+(\d+)/.exec(counts.stdout.trim()) : null;
+        out.push(m ? { folder, branch, ahead: Number(m[1]), behind: Number(m[2]) } : { folder, branch });
+      } catch {
+        out.push({ folder });
+      }
+    }
+    return out;
+  }
+
   close(): void {
     clearInterval(this.timer);
+    for (const ch of this.gitChans.values()) ch.close();
+    this.gitChans.clear();
     this.detach();
     for (const link of this.links.values()) link.close();
     this.links.clear();

@@ -37,6 +37,7 @@ const api: DiptychApi = {
     refresh: () => ipcRenderer.send('term:refresh'),
     create: (machine, cols, rows, folder) => invoke('term:create', machine, cols, rows, folder),
     pickFolder: (cols, rows) => invoke('term:pick-folder', cols, rows),
+    branches: (machine, folders) => invoke('term:branches', machine, folders),
     attach: (seq, ref, cols, rows) => invoke('term:attach', seq, ref, cols, rows),
     onEvent: (fn) => listen('term:event', fn),
     input: (data, binary) => ipcRenderer.send('term:input', data, binary === true),

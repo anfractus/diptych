@@ -104,9 +104,12 @@ function notices() {
       'Diptych includes the third-party software below, each with the license it came with.',
       'Electron and Chromium list their own licenses in LICENSE.electron.txt and LICENSES.chromium.html.',
     ],
-    extra: [{ title: 'KaTeX fonts (OFL-1.1)', text: fs.readFileSync(path.join(desktop, 'build', 'licenses', 'KaTeX-fonts.txt'), 'utf8') }],
+    extra: [
+      { title: 'KaTeX fonts (OFL-1.1)', text: fs.readFileSync(path.join(desktop, 'build', 'licenses', 'KaTeX-fonts.txt'), 'utf8') },
+      { title: 'LobeHub icons (MIT)', text: fs.readFileSync(path.join(desktop, 'build', 'licenses', 'LobeHub-icons.txt'), 'utf8') },
+    ],
   });
-  console.log(`Notices for ${count} packages and the KaTeX fonts.`);
+  console.log(`Notices for ${count} packages, the KaTeX fonts and the LobeHub icons.`);
   return text;
 }
 

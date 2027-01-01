@@ -33,11 +33,29 @@ export const FolderIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** A folder to open: the folder, with a plus in it. */
+export const FolderPlusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2 4.6c0-.75.6-1.35 1.35-1.35h2.6c.4 0 .77.18 1.03.48l.9 1.07h4.77c.75 0 1.35.6 1.35 1.35v5.7c0 .75-.6 1.35-1.35 1.35H3.35C2.6 13.2 2 12.6 2 11.85z" />
+    <path d="M8 7.2v3.9M6.05 9.15h3.9" />
+  </Icon>
+);
+
 export const ChangesIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="4.5" cy="4" r="1.6" />
     <circle cx="11.5" cy="12" r="1.6" />
     <path d="M4.5 5.6v4.15c0 1.25 1 2.25 2.25 2.25H9.9M11.5 10.4V6.25C11.5 5 10.5 4 9.25 4H6.1" />
+  </Icon>
+);
+
+/** A git branch: a line of commits, and one that leaves it. */
+export const BranchIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5" cy="3.6" r="1.45" />
+    <circle cx="5" cy="12.4" r="1.45" />
+    <circle cx="11" cy="5.2" r="1.45" />
+    <path d="M5 5.05v5.9M11 6.65c0 2.6-2.1 3.35-4.75 4.05" />
   </Icon>
 );
 

@@ -31,9 +31,9 @@ that it means the real thing, made by Anfractus.
 
 ## Provider logos
 
-The desktop app uses provider logos to identify integrations. These marks belong to their respective owners. Diptych's license does not grant rights to those marks.
+The desktop app uses provider logos to identify integrations, and the marks of coding agents to identify the programs that report in its agents list. These marks belong to their respective owners. Diptych's license does not grant rights to those marks.
 
-The artwork comes from the [ChatGPT](https://chatgpt.com), [Claude](https://claude.ai), [DeepSeek](https://www.deepseek.com) and [Gemini](https://gemini.google.com) site icons, the official [OpenAI](https://github.com/openai), [Ollama](https://github.com/ollama) and [LM Studio](https://github.com/lmstudio-ai) profiles, and the [llama.cpp project](https://github.com/ggml-org/llama.cpp/tree/master/ui/lib/ui/static).
+The artwork comes from the [ChatGPT](https://chatgpt.com), [Claude](https://claude.ai), [DeepSeek](https://www.deepseek.com) and [Gemini](https://gemini.google.com) site icons, the official [OpenAI](https://github.com/openai), [Ollama](https://github.com/ollama) and [LM Studio](https://github.com/lmstudio-ai) profiles, and the [llama.cpp project](https://github.com/ggml-org/llama.cpp/tree/master/ui/lib/ui/static). The Claude Code and Codex marks come from the MIT-licensed [LobeHub icons](https://github.com/lobehub/lobe-icons).
 
 ## Questions
 

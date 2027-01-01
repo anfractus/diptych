@@ -1,9 +1,10 @@
 // The window: what is on screen, kept in step with the chat service and
 // diptych-core through the main process.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
-import type { TermRef } from '@diptych/client/terminal/link.js';
+import type { Term, TermRef } from '@diptych/client/terminal/link.js';
+import { HOME_WORKSPACE, workspacesOf, type Workspace } from '@diptych/client/terminal/workspaces.js';
 import type { AttachmentInput, CatalogEntry, Chat, ChatSummary, DownloadState, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
@@ -16,7 +17,9 @@ import { Home, NoTerminal } from './Home.js';
 import { BackIcon, ExtensionsIcon, ForwardIcon, GearIcon, HomeIcon, Logo, MoonIcon, PanelIcon, PlusIcon, TerminalIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { SearchPalette } from './SearchPalette.js';
+import { doneSince, loadSeen, saveSeen, withSeen } from './seen.js';
 import { mod, Sidebar, type CoreSetup } from './Sidebar.js';
+import { termKey } from './TerminalList.js';
 import { TerminalView } from './TerminalView.js';
 import { BarSlot } from './titlebar.js';
 import { useSidebarHidden, useTheme } from './theme.js';
@@ -79,6 +82,23 @@ export function App() {
   const [connected, setConnected] = useState(true);
   const usage = useUsage(chats, connected && boot.kind === 'ready');
   const [groups, setGroups] = useState<TermGroup[]>([]);
+  // A finished program stays done until its terminal has been on screen; the lists show `listed`.
+  const [seen, setSeen] = useState(loadSeen);
+  const listed = useMemo(() => withSeen(groups, seen), [groups, seen]);
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  useEffect(() => saveSeen(seen, groupsRef.current), [seen]);
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const on = () => setFocused(true);
+    const off = () => setFocused(false);
+    window.addEventListener('focus', on);
+    window.addEventListener('blur', off);
+    return () => {
+      window.removeEventListener('focus', on);
+      window.removeEventListener('blur', off);
+    };
+  }, []);
   const [coreMissing, setCoreMissing] = useState<CoreAbsent | null>(null);
   const [coreSetup, setCoreSetup] = useState<CoreSetup>({ busy: false });
   const coreMissingRef = useRef(coreMissing);
@@ -534,8 +554,27 @@ export function App() {
   }, [filesShown]);
 
   const shownTerm = view.kind === 'terminal' ? view.ref : null;
-  const shownInfo = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
+  const shownInfo = shownTerm ? listed.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
   if (shownTerm) lastTerm.current = shownTerm;
+  // The terminal on screen, in a window that has the user, has been seen: its done is over.
+  const shownKey = shownTerm ? termKey(shownTerm) : undefined;
+  const rawShown = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
+  const shownDone = rawShown && focused ? doneSince(rawShown) : undefined;
+  useEffect(() => {
+    if (shownKey === undefined || shownDone === undefined) return;
+    setSeen((cur) => ((cur.get(shownKey) ?? -Infinity) >= shownDone ? cur : new Map(cur).set(shownKey, shownDone)));
+  }, [shownKey, shownDone]);
+  // The space of the terminal on screen: its terminals are the tabs above it.
+  const spaces = useMemo(() => listed.map((g) => ({ group: g, workspaces: workspacesOf(g.terminals, g.home) })), [listed]);
+  const shownSpace = shownTerm ? spaces.find((s) => s.group.machine === shownTerm.machine)?.workspaces.find((w) => w.terminals.some((t) => t.id === shownTerm.id)) : undefined;
+  // Each space's terminal last on screen, to go back to when the space is opened.
+  const lastInSpace = useRef(new Map<string, string>());
+  if (shownTerm && shownSpace) lastInSpace.current.set(`${shownTerm.machine ?? ''}\u0000${shownSpace.key}`, termKey(shownTerm));
+  const openSpace = useCallback((machine: string | undefined, w: Workspace<Term>) => {
+    const last = lastInSpace.current.get(`${machine ?? ''}\u0000${w.key}`);
+    const t = w.terminals.find((x) => termKey(x) === last) ?? w.terminals[0];
+    if (t) setView({ kind: 'terminal', ref: machine ? { machine, id: t.id } : { id: t.id } });
+  }, []);
   if (view.kind === 'extensions') lastExt.current = view.id;
   const activity = activityOf(view);
   const sideShown = activity !== 'home' && !sideHidden;
@@ -702,7 +741,7 @@ export function App() {
             extensions={extensions}
             shownExt={view.kind === 'extensions' ? view.id : undefined}
             onOpenExt={showExtensions}
-            groups={groups}
+            groups={listed}
             coreMissing={coreMissing}
             coreSetup={coreSetup}
             onInstallCore={() => void installCore()}
@@ -719,6 +758,7 @@ export function App() {
             onNewTerm={newTerm}
             onPickFolder={pickFolder}
             onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+            onOpenSpace={openSpace}
             onOpenFiles={(kind, machine, where) => void openFiles(kind, machine, where)}
           />
         ) : null}
@@ -732,6 +772,10 @@ export function App() {
           <TerminalView
             termRef={shownTerm}
             info={shownInfo}
+            tabs={shownSpace?.terminals ?? (shownInfo ? [shownInfo] : [])}
+            space={shownSpace ? (shownTerm.machine ? `${shownSpace.name} on ${shownTerm.machine}` : shownSpace.name) : undefined}
+            onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+            onNewTab={() => void newTerm(shownTerm.machine, shownSpace && shownSpace.key !== HOME_WORKSPACE ? shownSpace.folder : undefined)}
             theme={theme}
             onNotice={notify}
             onClosed={() => setView({ kind: 'terminal', ref: null })}
@@ -764,7 +808,7 @@ export function App() {
             extensions={extensions}
             chats={chats}
             busyChats={busyChats}
-            groups={groups}
+            groups={listed}
             coreMissing={coreMissing}
             onPick={pick}
             onNewChat={newChat}
@@ -783,7 +827,7 @@ export function App() {
         <SearchPalette
           chats={chats}
           busyChats={busyChats}
-          groups={groups}
+          groups={listed}
           extensions={extensions}
           catalog={catalog.catalog?.entries ?? []}
           actions={[

@@ -94,6 +94,12 @@ export function filePath(v: unknown): string {
   throw new BadRequest('Bad path.');
 }
 
+/** The folders of the spaces in the list, at most 64. */
+export function folders(v: unknown): string[] {
+  if (Array.isArray(v) && v.length <= 64) return v.map(filePath);
+  throw new BadRequest('Bad folders.');
+}
+
 export function optionalPath(v: unknown): string | undefined {
   return v === undefined || v === null || v === '' ? undefined : filePath(v);
 }

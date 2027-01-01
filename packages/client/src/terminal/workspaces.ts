@@ -33,6 +33,8 @@ export interface Agent<T extends TerminalInfo = TerminalInfo> {
 }
 
 const HOME = '~';
+/** The key, and the name, of the workspace of the terminals in the home folder or in no folder known. */
+export const HOME_WORKSPACE = HOME;
 
 /** The same folder written the same way. Windows paths do not mind case, so theirs are compared in lower case. */
 export function folderKey(folder: string): string {

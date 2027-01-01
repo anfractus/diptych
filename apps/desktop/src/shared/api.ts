@@ -57,6 +57,16 @@ export interface TermGroup {
   home?: string;
 }
 
+/** A space's folder in git: the branch checked out and how far it is from its upstream. */
+export interface SpaceBranch {
+  folder: string;
+  /** Undefined when the folder is not in a repository, or nothing is checked out by name. */
+  branch?: string;
+  /** Commits the branch has that its upstream lacks, and the other way round, when it has one. */
+  ahead?: number;
+  behind?: number;
+}
+
 export type AttachResult =
   | { state: 'running'; info: Term }
   | { state: 'ended'; info: Term; exitCode: number | null }
@@ -183,6 +193,8 @@ export interface DiptychApi {
     create(machine: string | undefined, cols: number, rows: number, folder?: string): Promise<TermRef>;
     /** Asks for a folder on this computer and starts a terminal there; null when none was chosen. */
     pickFolder(cols: number, rows: number): Promise<TermRef | null>;
+    /** The git branch of each folder on a machine (at most 64), for the list of spaces. */
+    branches(machine: string | undefined, folders: string[]): Promise<SpaceBranch[]>;
     attach(seq: number, ref: TermRef, cols: number, rows: number): Promise<AttachResult>;
     onEvent(fn: (e: TermEvent) => void): () => void;
     /** Key presses and pasted text; `binary` for bytes that are not UTF-8 (some mouse reports). */

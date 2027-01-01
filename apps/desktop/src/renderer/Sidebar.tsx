@@ -1,11 +1,12 @@
 import { ProviderLogo } from './ProviderLogo.js';
 // The chosen section's list: the chats, or the terminals on every machine; the theme at the foot.
 import { useState } from 'react';
-import type { TermRef } from '@diptych/client/terminal/link.js';
+import type { Term, TermRef } from '@diptych/client/terminal/link.js';
+import type { Workspace } from '@diptych/client/terminal/workspaces.js';
 import type { ChatSummary, ExtensionInfo } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesKind, InstallProgress, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { CloseIcon, MoonIcon, PlusIcon, SearchIcon } from './icons.js';
+import { CloseIcon, FolderPlusIcon, MoonIcon, PlusIcon, SearchIcon } from './icons.js';
 import { TerminalList } from './TerminalList.js';
 import type { Theme } from './theme.js';
 
@@ -37,6 +38,8 @@ interface Props {
   /** A folder on this computer chosen in the system's dialog, and a terminal there. */
   onPickFolder: () => Promise<boolean>;
   onOpenTerm: (ref: TermRef) => void;
+  /** A space: the terminal of it last on screen, else its first. */
+  onOpenSpace: (machine: string | undefined, space: Workspace<Term>) => void;
   /** `where`: a folder; the machine's home folder when left out. */
   onOpenFiles: (kind: FilesKind, machine: string | undefined, where?: string) => void;
 }
@@ -97,7 +100,7 @@ function CoreSetupNote({ absent, setup, onInstall }: { absent: CoreAbsent; setup
 
 export function Sidebar(p: Props) {
   const [deleting, setDeleting] = useState<string | null>(null);
-  /** The machine a new workspace is asked for on: '' for this computer. */
+  /** The machine a new space is asked for on: '' for this computer. */
   const [asking, setAsking] = useState<string | null>(null);
   const dark = p.theme === 'dark';
   // A chat not in the list yet is a new one: "New chat" is where you are.
@@ -123,10 +126,16 @@ export function Sidebar(p: Props) {
           </button>
         </>
       ) : (
-        <button type="button" className="item new-chat" disabled={Boolean(p.coreMissing)} onClick={() => setAsking(asking === '' ? null : '')} title="A new workspace on this computer: a terminal in a folder">
-          <PlusIcon />
-          <span className="item-text">New workspace</span>
-        </button>
+        <>
+          <button type="button" className="item new-chat new-terminal" disabled={Boolean(p.coreMissing)} onClick={() => void p.onNewTerm(undefined)}>
+            <PlusIcon />
+            <span className="item-text">New terminal</span>
+          </button>
+          <button type="button" className="item new-workspace" disabled={Boolean(p.coreMissing)} onClick={() => setAsking(asking === '' ? null : '')}>
+            <FolderPlusIcon />
+            <span className="item-text">New space</span>
+          </button>
+        </>
       )}
       <div className="side-scroll">
         {p.activity === 'extensions' ? (
@@ -159,6 +168,7 @@ export function Sidebar(p: Props) {
               onNewTerm={p.onNewTerm}
               onPickFolder={p.onPickFolder}
               onOpenTerm={p.onOpenTerm}
+              onOpenSpace={p.onOpenSpace}
               onOpenFiles={p.onOpenFiles}
             />
           )
