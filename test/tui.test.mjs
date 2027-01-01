@@ -123,9 +123,12 @@ test('The message box keeps typing after what it holds, whether a message was se
     return React.createElement(TextInput, { value, onChange: change, onSubmit: submit, focus: true, width: 50 });
   }
   const app = render(React.createElement(Box), { stdin, stdout, exitOnCtrlC: false, patchConsole: false });
+  // Each press is read on its own before the next one, as keys typed apart are: read together,
+  // Ink would take them for pasted text, even on a busy machine.
   const press = async (s) => {
     stdin.write(s);
-    await new Promise((r) => setTimeout(r, 60));
+    for (let i = 0; i < 200 && stdin.readableLength > 0; i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 40));
   };
   try {
     await press('Hello?');

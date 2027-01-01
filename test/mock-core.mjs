@@ -88,7 +88,12 @@ function handle(req) {
       reply({});
       let before = new Map(list.map((t) => [t.id, JSON.stringify(t)]));
       setInterval(() => {
-        const now = load();
+        let now;
+        try {
+          now = load();
+        } catch {
+          return; // read while another connection was writing it: look again next time
+        }
         const after = new Map(now.map((t) => [t.id, JSON.stringify(t)]));
         for (const t of now) {
           const old = before.get(t.id);
