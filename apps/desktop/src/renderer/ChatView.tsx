@@ -5,7 +5,7 @@ import { providerLook } from '@diptych/protocol/extension.js';
 import { ATTACH_LIMITS, formatBytes, isImageType } from '@diptych/protocol/attachments.js';
 import type { Attachment, AttachmentInput, Chat, ChatMessage, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import { api } from './api.js';
-import { shortCount } from './chats.js';
+import { greeting, shortCount } from './chats.js';
 import { BulbIcon, ChatIcon, ChevronRightIcon, CloseIcon, DownIcon, DropIcon, FileIcon, GlobeIcon, Logo, MicIcon, PlusIcon, QuoteIcon, StopIcon, UpIcon } from './icons.js';
 import { Markdown } from './Markdown.js';
 import { CheckAgain, ModelPicker } from './ModelMenu.js';
@@ -262,6 +262,8 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
   // Follow the reply while the view is at the bottom; leave it alone when scrolled up.
   const pinned = useRef(true);
   const streaming = streamingIndex !== undefined;
+  /** A chat with nothing in it yet: the greeting and the box sit together in the middle. */
+  const fresh = chat.messages.length === 0;
   const cur = extensions.find((e) => e.id === settings.provider);
   const look = settings.provider ? providerLook(settings.provider, extensions) : undefined;
   const configured = cur?.status.configured ?? false;
@@ -293,13 +295,14 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [chat]);
 
-  // The box grows with what is written, up to a point.
+  // The box grows with what is written, up to a point; a new chat's box
+  // starts taller than a chat's one row, so it is measured again between them.
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
-  }, [draft]);
+  }, [draft, fresh]);
 
   // A selection inside a reply gets a Reply button above it.
   const pick = useCallback(() => {
@@ -399,7 +402,7 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
 
   return (
     <main
-      className="view chat"
+      className={`view chat${fresh ? ' fresh' : ''}`}
       ref={view}
       onDragEnter={(e) => {
         if (!hasFiles(e)) return;
@@ -446,15 +449,13 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
         }}
       >
         <div className="column">
-          {chat.messages.length === 0 ? (
+          {fresh ? (
             <div className="empty">
-              <div className="logo-tile">
+              <h2 className="greet">
                 <Logo size={30} />
-              </div>
-              <h2>Start a chat</h2>
-              <p>
-                {blocked ? blocked.text : `Ask ${look?.name ?? 'a model'} anything, or pick another model below.`}
-              </p>
+                <span>{greeting()}</span>
+              </h2>
+              {blocked ? <p>{blocked.text}</p> : null}
               {blocked?.check ? <CheckAgain ext={blocked.check} onNotice={onNotice} /> : null}
               {blocked?.download ? (
                 <button type="button" className="primary" onClick={() => onBrowseExtensions(blocked.download)}>
@@ -505,7 +506,7 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
               <DownIcon size={16} />
             </button>
           ) : null}
-          <div className={`box${connected ? '' : ' off'}`}>
+          <div className={`box${fresh ? '' : ' oneline'}${connected ? '' : ' off'}`}>
             {quote ? (
               <div className="quote">
                 <QuoteIcon size={14} />
@@ -535,7 +536,7 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
               ref={input}
               rows={1}
               value={draft}
-              placeholder={connected ? (quote ? 'Ask about this…' : `Message ${look?.name ?? 'a model'}…`) : 'Reconnecting to the Diptych service…'}
+              placeholder={connected ? (quote ? 'Ask about this…' : fresh ? 'How can I help you today?' : 'Reply…') : 'Reconnecting to the Diptych service…'}
               aria-label="Message"
               disabled={!connected}
               onChange={(e) => setDraft(e.target.value)}
@@ -572,15 +573,6 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
                   void addFiles(files);
                 }}
               />
-              <ModelPicker settings={settings} extensions={extensions} onNotice={onNotice} onBrowse={onBrowseExtensions} />
-              {cur?.thinking ? (
-                <Tool label={settings.thinking ? 'Thinking is on' : 'Thinking is off'} on={settings.thinking} onClick={toggleThinking}>
-                  <BulbIcon size={16} />
-                </Tool>
-              ) : null}
-              <Tool label="Search the web" soon>
-                <GlobeIcon size={16} />
-              </Tool>
               <span className="box-gap" />
               <Tool label="Voice" soon>
                 <MicIcon size={16} />
@@ -596,7 +588,19 @@ export function ChatView({ chat, streamingIndex, settings, extensions, connected
               )}
             </div>
           </div>
-          <div className="hint">Models can make mistakes. Check the answers that matter.</div>
+          <div className="under">
+            <ModelPicker settings={settings} extensions={extensions} onNotice={onNotice} onBrowse={onBrowseExtensions} />
+            {cur?.thinking ? (
+              <Tool label={settings.thinking ? 'Thinking is on' : 'Thinking is off'} on={settings.thinking} onClick={toggleThinking}>
+                <BulbIcon size={16} />
+              </Tool>
+            ) : null}
+            <Tool label="Search the web" soon>
+              <GlobeIcon size={16} />
+            </Tool>
+            <span className="box-gap" />
+            {fresh ? null : <span className="hint">Models can make mistakes. Check the answers that matter.</span>}
+          </div>
         </div>
       </footer>
     </main>

@@ -66,6 +66,7 @@
   --titlebar: 46px;
   --usagebar: 28px;
   --sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+  --serif: ui-serif, Georgia, Cambria, 'Times New Roman', serif;
   --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
   color-scheme: light;
 }
@@ -1456,10 +1457,38 @@ kbd {
 }
 
 .empty {
-  margin: 14vh auto 0;
-  max-width: 420px;
+  margin: 0 auto 26px;
+  max-width: 520px;
   text-align: center;
   color: var(--muted);
+}
+
+/* A new chat: the greeting and the box together, a little above the middle. */
+.view.chat.fresh {
+  justify-content: center;
+  padding-bottom: 12vh;
+}
+
+.view.chat.fresh .messages {
+  flex: none;
+  overflow: visible;
+}
+
+.view.chat.fresh .messages .column {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.view.chat.fresh .composer {
+  padding-bottom: 0;
+}
+
+.view.chat.fresh .composer::before {
+  display: none;
+}
+
+.view.chat.fresh .box textarea {
+  min-height: 56px;
 }
 
 .logo-tile {
@@ -1481,6 +1510,26 @@ kbd {
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
+}
+
+/* The greeting is set in a serif, beside Diptych's mark. */
+.empty h2.greet {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 0;
+  font: 400 34px/1.2 var(--serif);
+  letter-spacing: -0.01em;
+}
+
+.empty h2.greet .logo {
+  flex: none;
+  color: var(--accent);
+}
+
+.empty h2.greet + p {
+  margin-top: 12px;
 }
 
 .empty p {
@@ -1742,6 +1791,50 @@ kbd {
   opacity: 0.6;
 }
 
+/* In a chat the box is one row, round at the ends: + , the words, then
+   the voice and send buttons. Quotes and files still go on top. */
+.box.oneline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  padding: 6px;
+  border-radius: 23px;
+}
+
+.box.oneline > .quote,
+.box.oneline > .drafts {
+  flex: 1 0 100%;
+  margin: 2px 2px 8px;
+}
+
+.box.oneline .box-row {
+  display: contents;
+}
+
+.box.oneline .box-row > * {
+  order: 3;
+}
+
+.box.oneline .box-row > :first-child {
+  order: 1;
+}
+
+.box.oneline textarea {
+  order: 2;
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  padding: 5px 6px;
+}
+
+.box.oneline .box-gap {
+  display: none;
+}
+
+.box.oneline .tool {
+  border-radius: 50%;
+}
+
 .box textarea {
   resize: none;
   border: 0;
@@ -1892,10 +1985,32 @@ kbd {
   color: var(--panel);
 }
 
+/* Under the box: the model and its switches on the left, the note on the right. */
+.under {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  margin-top: 6px;
+  padding: 0 14px 0 4px;
+}
+
+.under .chip.model {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.under .tool {
+  width: 30px;
+  height: 30px;
+}
+
 .hint {
-  margin-top: 8px;
-  text-align: center;
-  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
   color: var(--faint);
 }
 

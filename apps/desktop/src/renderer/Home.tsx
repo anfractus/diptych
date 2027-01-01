@@ -10,6 +10,7 @@ import type { CoreAbsent, TermGroup } from '../shared/api.js';
 import type { Activity } from './ActivityBar.js';
 import { api } from './api.js';
 import { Card, percent, toneFor } from './cards.js';
+import { greeting } from './chats.js';
 import { ChatIcon, ExtensionsIcon, FolderIcon, GearIcon, HomeIcon, NewChatIcon, PlusIcon, PulseIcon, TerminalIcon } from './icons.js';
 import { mod } from './Sidebar.js';
 import { TermDot } from './TerminalList.js';
@@ -18,13 +19,6 @@ import { between, compact, localCost, usd } from './usage.js';
 
 /** How many chats and terminals Home lists. */
 const LISTED = 6;
-
-function greeting(now = new Date()): string {
-  const h = now.getHours();
-  if (h >= 5 && h < 12) return 'Good morning';
-  if (h >= 12 && h < 18) return 'Good afternoon';
-  return 'Good evening';
-}
 
 /** 5m, 3h, 2d: how long ago. */
 function ago(iso: string, now = Date.now()): string {

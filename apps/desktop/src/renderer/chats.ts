@@ -2,6 +2,14 @@
 import type { Events } from '@diptych/protocol/rpc.js';
 import type { Chat, ChatSummary } from '@diptych/protocol/types.js';
 
+/** Good morning, afternoon or evening: what Home and a new chat say first. */
+export function greeting(now = new Date()): string {
+  const h = now.getHours();
+  if (h >= 5 && h < 12) return 'Good morning';
+  if (h >= 12 && h < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
 /** Ids for new chats; the service creates the chat when the first message arrives. */
 export function newChatId(): string {
   return `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
