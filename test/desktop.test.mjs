@@ -416,18 +416,20 @@ test('The hub starts, shows, types into, resizes and closes terminals', async ()
   await until(() => r.text(1).includes('mock$'), 'the prompt');
   // The window keeps what the program wrote before it was shown.
   assert.ok(r.text(1).includes(`earlier output (history ${HISTORY_LINES})`));
-  hub.input('hello\r', false);
+  hub.input(1, 'hello\r', false);
   await until(() => r.text(1).includes('you typed: hello'), 'the echo');
-  hub.resize({ cols: 50, rows: 12 });
+  hub.resize(1, { cols: 50, rows: 12 });
   await until(() => r.text(1).includes('[size 50x12]'), 'the new size');
 
-  // Showing it again under a new number: only the new number's output comes.
+  // Taken off the screen and shown again under a new number: only the new number's output comes.
+  hub.detach(1);
   const before = r.term.length;
   await hub.attach(2, ref, { cols: 50, rows: 12 });
   await until(() => r.text(2).includes('mock$'), 'the screen again');
   assert.ok(r.term.slice(before).every((e) => e.seq === 2), 'nothing for the old number');
+  hub.input(1, 'nobody\r', false);
 
-  hub.input('exit\r', false);
+  hub.input(2, 'exit\r', false);
   await until(() => r.term.some((e) => e.kind === 'exit' && e.seq === 2 && e.exitCode === 0), 'the end of the program');
   assert.ok(!r.term.some((e) => e.kind === 'lost'), 'an ended program is not a lost connection');
 
@@ -443,6 +445,52 @@ test('The hub starts, shows, types into, resizes and closes terminals', async ()
   hub.close();
 });
 
+test('Several terminals are on screen at once, one for each pane', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-desktop-core-');
+  const r = recorder();
+  const hub = new TerminalHub(r.handlers, { core: MOCK });
+  const a = await hub.create(undefined, { cols: 40, rows: 10 });
+  const b = await hub.create(undefined, { cols: 40, rows: 10 });
+  try {
+    await hub.attach(1, a, { cols: 40, rows: 10 });
+    await hub.attach(2, b, { cols: 60, rows: 12 });
+    await until(() => r.text(1).includes('mock$') && r.text(2).includes('mock$'), 'both prompts');
+    // Keys and sizes go to the pane they came from, and each pane gets its own terminal's output.
+    hub.input(1, 'left\r', false);
+    hub.input(2, 'right\r', false);
+    await until(() => r.text(1).includes('you typed: left') && r.text(2).includes('you typed: right'), 'both echoes');
+    assert.ok(!r.text(1).includes('you typed: right') && !r.text(2).includes('you typed: left'), 'each pane its own');
+    hub.resize(2, { cols: 70, rows: 14 });
+    await until(() => r.text(2).includes('[size 70x14]'), 'the new size');
+    assert.ok(!r.text(1).includes('[size 70x14]'));
+    // A program in either pane counts as on screen.
+    hub.input(1, 'status done All tests passed\r', false);
+    await until(() => r.activity.length === 1, 'the finished program');
+    assert.deepEqual([r.activity[0].t.id, r.activity[0].shown], [a.id, true]);
+
+    // Taking one pane away leaves the other as it was.
+    hub.detach(1);
+    const before = r.term.length;
+    hub.input(1, 'gone\r', false);
+    hub.input(2, 'still\r', false);
+    await until(() => r.text(2).includes('you typed: still'), 'the pane left');
+    assert.ok(r.term.slice(before).every((e) => e.seq === 2), 'nothing for the pane taken away');
+    // Showing another terminal under a number already used takes the old one off first.
+    await hub.attach(2, a, { cols: 40, rows: 10 });
+    const after = r.term.length;
+    hub.input(2, 'again\r', false);
+    await until(() => r.text(2).includes('you typed: again'), 'the new terminal in the pane');
+    assert.ok(r.term.slice(after).every((e) => e.seq === 2));
+    // Closing a terminal here takes it off every pane.
+    await hub.kill(a);
+    hub.input(2, 'closed\r', false);
+    await new Promise((res) => setTimeout(res, 300));
+    assert.ok(!r.text(2).includes('you typed: closed'));
+  } finally {
+    hub.close();
+  }
+});
+
 test('A program that finishes, fails or needs the user is told about once, as it happens', async () => {
   process.env.MOCK_CORE_STATE = tempDir('diptych-desktop-core-');
   const r = recorder();
@@ -456,11 +504,11 @@ test('A program that finishes, fails or needs the user is told about once, as it
     await hub.attach(1, a, { cols: 40, rows: 10 });
     await until(() => r.text(1).includes('mock$'), 'the prompt');
 
-    hub.input('status working Building the app\r', false);
+    hub.input(1, 'status working Building the app\r', false);
     await until(() => stateOf(hub, a) === 'working', 'the working state');
     assert.equal(r.activity.length, 0, 'working is not news');
 
-    hub.input('status done All tests passed\r', false);
+    hub.input(1, 'status done All tests passed\r', false);
     await until(() => r.activity.length === 1, 'the finished program');
     assert.equal(r.activity[0].t.id, a.id);
     assert.deepEqual([r.activity[0].s.state, r.activity[0].s.msg, r.activity[0].shown], ['done', 'All tests passed', true]);
@@ -469,18 +517,19 @@ test('A program that finishes, fails or needs the user is told about once, as it
     await new Promise((res) => setTimeout(res, 400));
     assert.equal(r.activity.length, 1);
 
-    // With another terminal on screen, a program in the first one starts waiting
+    // With another terminal on screen instead, a program in the first one starts waiting
     // (reported through a second window, which is how it reaches the first one here).
+    hub.detach(1);
     await hub.attach(2, b, { cols: 40, rows: 10 });
     const r2 = recorder();
     other = new TerminalHub(r2.handlers, { core: MOCK });
     await other.attach(1, a, { cols: 40, rows: 10 });
     await until(() => r2.text(1).includes('mock$'), 'the prompt in the other window');
-    other.input('status blocked Deploy to production?\r', false);
+    other.input(1, 'status blocked Deploy to production?\r', false);
     await until(() => r.activity.length === 2, 'the waiting program');
     assert.equal(r.activity[1].t.id, a.id);
     assert.deepEqual([r.activity[1].s.state, r.activity[1].s.msg, r.activity[1].shown], ['blocked', 'Deploy to production?', false]);
-    other.input('status error rsync failed\r', false);
+    other.input(1, 'status error rsync failed\r', false);
     await until(() => r.activity.length === 3, 'the failed program');
     assert.equal(r.activity[2].s.state, 'error');
 
@@ -528,14 +577,15 @@ test('A terminal closed elsewhere leaves the screen', async () => {
   const hub = new TerminalHub(r.handlers, { core: MOCK });
   const ref = await hub.create(undefined, { cols: 40, rows: 10 });
   await hub.attach(7, ref, { cols: 40, rows: 10 });
-  await until(() => r.text(7).includes('mock$'), 'the prompt');
+  await hub.attach(8, ref, { cols: 40, rows: 10 });
+  await until(() => r.text(7).includes('mock$') && r.text(8).includes('mock$'), 'the prompt in both panes');
 
   const ch = await CoreChannel.open(MOCK, { start: false });
   await ch.kill(ref.id);
   ch.close();
   hub.refresh();
-  await until(() => r.term.some((e) => e.kind === 'closed' && e.seq === 7), 'the closed event', 20000);
-  assert.ok(r.notices.some((n) => n.text === 'The terminal was closed.'));
+  await until(() => [7, 8].every((seq) => r.term.some((e) => e.kind === 'closed' && e.seq === seq)), 'the closed event in both panes', 20000);
+  assert.equal(r.notices.filter((n) => n.text === 'The terminal was closed.').length, 1);
   hub.close();
 });
 

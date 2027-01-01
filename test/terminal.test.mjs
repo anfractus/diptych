@@ -23,6 +23,7 @@ import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../pa
 import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/client/dist/terminal/activity.js';
 import { agentName, agentsOf, folderKey, workspacesOf } from '../packages/client/dist/terminal/workspaces.js';
 import { CoreLink, listMachines, termKey } from '../packages/client/dist/terminal/link.js';
+import * as panes from '../packages/client/dist/terminal/panes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -71,6 +72,77 @@ test('diptych-core is found through DIPTYCH_CORE, absolute PATH entries, then wh
   assert.deepEqual(findCore({ ...none, PATH: 'relative' }), { file: installed });
   assert.deepEqual(findCore({ ...none, PATH: dir }), { file: exe }, 'PATH comes first');
   assert.equal(findCore({ ...none, DIPTYCH_CORE: path.join(dir, 'missing'), PATH: '' }), undefined, 'DIPTYCH_CORE is not second-guessed');
+});
+
+test('Panes split, take the keys, share their room and close', () => {
+  const { closePane, focusedPane, geometry, leaves, neighbor, place, prune, readLayout, resizeSplit, single, split, MAX_PANES } = panes;
+  const ids = (l) => leaves(l.root).map((p) => `${p.id}:${p.ref.id}`);
+  // A terminal is put in the pane with the keys, or the pane already showing it gets them.
+  let l = place(undefined, { id: '1' });
+  assert.deepEqual([ids(l), l.focus], [['p1:1'], 'p1']);
+  assert.equal(place(l, { id: '1' }), l, 'nothing changes');
+  l = split(l, 'p1', 'right', { id: '2' });
+  assert.deepEqual([ids(l), l.focus], [['p1:1', 'p2:2'], 'p2']);
+  l = split(l, 'p2', 'down', { id: '3' });
+  assert.deepEqual([ids(l), l.focus], [['p1:1', 'p2:2', 'p4:3'], 'p4']);
+  assert.equal(place(l, { id: '1' }).focus, 'p1');
+  const swapped = place(l, { id: '9' });
+  assert.deepEqual([ids(swapped), swapped.focus], [['p1:1', 'p2:2', 'p4:9'], 'p4']);
+  // The same number on another machine is another terminal.
+  assert.deepEqual(ids(place(l, { machine: 'vps', id: '1' })), ['p1:1', 'p2:2', 'p4:1']);
+  assert.equal(split(l, 'nope', 'right', { id: '5' }), l);
+
+  // Where each pane is, and the line between the two sides of each split.
+  const g = geometry(l.root);
+  assert.deepEqual(g.panes.get('p1'), { x: 0, y: 0, w: 0.5, h: 1 });
+  assert.deepEqual(g.panes.get('p2'), { x: 0.5, y: 0, w: 0.5, h: 0.5 });
+  assert.deepEqual(g.panes.get('p4'), { x: 0.5, y: 0.5, w: 0.5, h: 0.5 });
+  assert.deepEqual(g.splits.map((x) => [x.id, x.dir]), [['s3', 'row'], ['s5', 'column']]);
+  const wide = resizeSplit(l, 's3', 0.7);
+  assert.equal(geometry(wide.root).panes.get('p2').x, 0.7);
+  assert.equal(resizeSplit(l, 's3', 0.5), l);
+  assert.equal(geometry(resizeSplit(l, 's3', 5).root).panes.get('p1').w, 0.95);
+  assert.equal(resizeSplit(l, 's3', Number.NaN), l);
+
+  // The keys move to the pane next to one, that way.
+  assert.equal(neighbor(l, 'p1', 'right'), 'p2');
+  assert.equal(neighbor(l, 'p4', 'left'), 'p1');
+  assert.equal(neighbor(l, 'p4', 'up'), 'p2');
+  assert.equal(neighbor(l, 'p2', 'down'), 'p4');
+  assert.equal(neighbor(l, 'p1', 'left'), undefined);
+  assert.equal(neighbor(l, 'p2', 'right'), undefined);
+
+  // A pane closed gives its room to the one beside it, and the keys go there.
+  const closed = closePane(l, 'p4');
+  assert.deepEqual([ids(closed), closed.focus], [['p1:1', 'p2:2'], 'p2']);
+  assert.deepEqual(geometry(closed.root).panes.get('p2'), { x: 0.5, y: 0, w: 0.5, h: 1 });
+  const left = closePane({ ...l, focus: 'p1' }, 'p1');
+  assert.deepEqual([ids(left), left.focus], [['p2:2', 'p4:3'], 'p2']);
+  assert.equal(closePane({ ...l, focus: 'p1' }, 'p2').focus, 'p1', 'the keys stay where they were');
+  assert.equal(closePane(single({ id: '1' }), 'p1'), undefined);
+  // Panes whose terminal is gone go.
+  assert.equal(prune(l, () => true), l);
+  assert.deepEqual(ids(prune(l, (r) => r.id !== '2')), ['p1:1', 'p4:3']);
+  assert.equal(prune(l, () => false), undefined);
+  assert.equal(focusedPane({ ...l, focus: 'gone' }).id, 'p1');
+
+  // No more than so many panes.
+  let many = single({ id: '0' });
+  for (let i = 1; i < MAX_PANES + 3; i++) many = split(many, many.focus, i % 2 ? 'right' : 'down', { id: String(i) });
+  assert.equal(leaves(many.root).length, MAX_PANES);
+
+  // What comes back from storage is checked; anything odd is dropped.
+  assert.deepEqual(readLayout(JSON.parse(JSON.stringify(l))), l);
+  assert.equal(readLayout({ ...l, focus: 'p9' }).focus, 'p1');
+  const bad = (root) => readLayout({ root, focus: 'p1' });
+  assert.equal(bad({ kind: 'pane', id: 'p1', ref: { id: 'a b' } }), undefined);
+  assert.equal(bad({ kind: 'pane', id: 'p1', ref: { id: '1', machine: '-oProxy' } }), undefined);
+  assert.equal(bad({ kind: 'pane', id: 'x1', ref: { id: '1' } }), undefined);
+  assert.equal(bad({ kind: 'split', id: 's1', dir: 'row', ratio: 0.5, a: { kind: 'pane', id: 'p1', ref: { id: '1' } }, b: { kind: 'pane', id: 'p1', ref: { id: '2' } } }), undefined, 'an id twice');
+  assert.equal(bad({ kind: 'split', id: 's1', dir: 'row', ratio: 0.5, a: { kind: 'pane', id: 'p1', ref: { id: '1' } }, b: { kind: 'pane', id: 'p2', ref: { id: '1' } } }), undefined, 'a terminal twice');
+  assert.equal(bad({ kind: 'split', id: 's1', dir: 'sideways', ratio: 0.5, a: { kind: 'pane', id: 'p1', ref: { id: '1' } }, b: { kind: 'pane', id: 'p2', ref: { id: '2' } } }), undefined);
+  assert.equal(bad({ kind: 'split', id: 's1', dir: 'row', ratio: 7, a: { kind: 'pane', id: 'p1', ref: { id: '1' } }, b: { kind: 'pane', id: 'p2', ref: { id: '2' } } }).root.ratio, 0.95);
+  for (const v of [null, 'x', 3, [], {}, { root: null }]) assert.equal(readLayout(v), undefined);
 });
 
 test('Frames are read across chunk boundaries', () => {

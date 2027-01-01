@@ -1,6 +1,6 @@
 // Terminals for the window: one link per diptych-core (this computer and each
-// machine), the list of terminals, and the one terminal on screen. Terminals
-// live in diptych-core; closing the window leaves them running.
+// machine), the list of terminals, and the terminals on screen, one for each
+// pane. Terminals live in diptych-core; closing the window leaves them running.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,6 +30,8 @@ const BATCH_MS = 4;
 const BATCH_BYTES = 256 * 1024;
 /** Git, asked for a space's branch, is given this long. */
 const BRANCH_TIMEOUT_MS = 5000;
+/** The most terminals on screen at once, one in each pane. */
+export const MAX_SHOWN = 16;
 
 const here = (machine: string | undefined) => (machine ? ` on ${machine}` : '');
 
@@ -41,10 +43,15 @@ function isFolder(p: string): boolean {
   }
 }
 
+/** A terminal on screen, under the number the window gave it, with what it wrote not passed on yet. */
 interface Shown {
   ref: TermRef;
   seq: number;
   ended: boolean;
+  att: Attachment | null;
+  pending: Buffer[];
+  pendingBytes: number;
+  flushTimer: NodeJS.Timeout | undefined;
 }
 
 export interface InstallHow {
@@ -71,11 +78,8 @@ export class TerminalHub {
   private readonly waitingNoted = new Map<string, Set<string>>();
   private machinesRead = 0;
   private machinesBusy: Promise<void> | null = null;
-  private shown: Shown | null = null;
-  private att: Attachment | null = null;
-  private pending: Buffer[] = [];
-  private pendingBytes = 0;
-  private flushTimer: NodeJS.Timeout | undefined;
+  /** The terminals on screen, by the number the window gave each. */
+  private readonly shown = new Map<number, Shown>();
   private readonly timer: NodeJS.Timeout;
   private resuming = false;
 
@@ -207,43 +211,55 @@ export class TerminalHub {
     }
   }
 
-  /** Puts a terminal on screen: its screen comes first, then what it writes. */
+  /**
+   * Puts a terminal on screen under `seq`: its screen comes first, then what
+   * it writes. Terminals shown under other numbers stay, one for each pane;
+   * one shown under `seq` before is taken off first.
+   */
   async attach(seq: number, ref: TermRef, size: { cols: number; rows: number }): Promise<AttachResult> {
-    this.detach();
+    this.detach(seq);
     const link = this.links.get(ref.machine ?? '');
     if (!link) throw new Error(this.core ? `There is no machine named ${ref.machine}.` : coreMissingMessage(this.env));
-    const shown: Shown = { ref, seq, ended: false };
-    this.shown = shown;
+    if (this.shown.size >= MAX_SHOWN) throw new Error(`At most ${MAX_SHOWN} terminals can be on screen at once.`);
+    const shown: Shown = { ref, seq, ended: false, att: null, pending: [], pendingBytes: 0, flushTimer: undefined };
+    this.shown.set(seq, shown);
     const listed = link.terminals.find((t) => t.id === ref.id);
     if (listed?.waiting) return { state: 'waiting', info: listed };
-    const att = await Attachment.open(
-      link.target(),
-      ref.id,
-      size,
-      {
-        onData: (data) => {
-          if (this.shown === shown) this.queue(data);
+    const current = () => this.shown.get(seq) === shown;
+    let att: Attachment;
+    try {
+      att = await Attachment.open(
+        link.target(),
+        ref.id,
+        size,
+        {
+          onData: (data) => {
+            if (current()) this.queue(shown, data);
+          },
+          onExit: (exitCode) => {
+            if (!current()) return;
+            shown.ended = true;
+            this.flush(shown);
+            this.on.term({ kind: 'exit', seq, exitCode });
+          },
         },
-        onExit: (exitCode) => {
-          if (this.shown !== shown) return;
-          shown.ended = true;
-          this.flush();
-          this.on.term({ kind: 'exit', seq, exitCode });
-        },
-      },
-      // What the program wrote before comes too, so the window can scroll back through it.
-      { history: HISTORY_LINES },
-    );
-    if (this.shown !== shown) {
+        // What the program wrote before comes too, so the window can scroll back through it.
+        { history: HISTORY_LINES },
+      );
+    } catch (err) {
+      if (current()) this.shown.delete(seq);
+      throw err;
+    }
+    if (!current()) {
       att.detach();
       throw new Error('Another terminal was opened.');
     }
-    this.att = att;
+    shown.att = att;
     att.onClose(() => {
-      if (this.att !== att) return;
-      this.att = null;
-      if (this.shown === shown && !shown.ended) {
-        this.flush();
+      if (shown.att !== att) return;
+      shown.att = null;
+      if (current() && !shown.ended) {
+        this.flush(shown);
         this.on.term({ kind: 'lost', seq });
         this.on.notice(`Lost the connection to the terminal${here(ref.machine)}.`, 'error');
       }
@@ -252,24 +268,27 @@ export class TerminalHub {
     return info.status === 'exited' ? { state: 'ended', info, exitCode: info.exit_code ?? null } : { state: 'running', info };
   }
 
-  input(data: string, binary: boolean): void {
-    this.att?.write(binary ? Buffer.from(data, 'latin1') : data);
+  input(seq: number, data: string, binary: boolean): void {
+    this.shown.get(seq)?.att?.write(binary ? Buffer.from(data, 'latin1') : data);
   }
 
-  resize(size: { cols: number; rows: number }): void {
-    this.att?.resize(size.cols, size.rows);
+  resize(seq: number, size: { cols: number; rows: number }): void {
+    this.shown.get(seq)?.att?.resize(size.cols, size.rows);
   }
 
-  /** Stops showing the terminal; it keeps running. */
-  detach(): void {
-    this.shown = null;
-    this.pending = [];
-    this.pendingBytes = 0;
-    clearTimeout(this.flushTimer);
-    this.flushTimer = undefined;
-    const att = this.att;
-    this.att = null;
-    att?.detach();
+  /** Stops showing the terminal under `seq`, or every one; they keep running. */
+  detach(seq?: number): void {
+    for (const s of seq === undefined ? [...this.shown.values()] : [this.shown.get(seq)]) {
+      if (!s) continue;
+      this.shown.delete(s.seq);
+      clearTimeout(s.flushTimer);
+      s.flushTimer = undefined;
+      s.pending = [];
+      s.pendingBytes = 0;
+      const att = s.att;
+      s.att = null;
+      att?.detach();
+    }
   }
 
   /** Ends a terminal's program and removes it. */
@@ -277,7 +296,7 @@ export class TerminalHub {
     const link = this.links.get(ref.machine ?? '');
     if (!link) return;
     const ch = await link.connect(false);
-    if (this.isShown(ref)) this.detach();
+    for (const s of this.showing(ref)) this.detach(s.seq);
     await ch.kill(ref.id);
     await link.readList();
     this.on.notice('Terminal closed.', 'ok');
@@ -344,26 +363,29 @@ export class TerminalHub {
     this.links.clear();
   }
 
+  /** Where a terminal is on screen: in no pane, one, or more. */
+  private showing(ref: TermRef): Shown[] {
+    return [...this.shown.values()].filter((s) => s.ref.id === ref.id && s.ref.machine === ref.machine);
+  }
+
   private isShown(ref: TermRef): boolean {
-    const s = this.shown;
-    return Boolean(s && s.ref.id === ref.id && s.ref.machine === ref.machine);
+    return this.showing(ref).length > 0;
   }
 
-  private queue(data: Buffer): void {
-    this.pending.push(data);
-    this.pendingBytes += data.length;
-    if (this.pendingBytes >= BATCH_BYTES) this.flush();
-    else this.flushTimer ??= setTimeout(() => this.flush(), BATCH_MS);
+  private queue(s: Shown, data: Buffer): void {
+    s.pending.push(data);
+    s.pendingBytes += data.length;
+    if (s.pendingBytes >= BATCH_BYTES) this.flush(s);
+    else s.flushTimer ??= setTimeout(() => this.flush(s), BATCH_MS);
   }
 
-  private flush(): void {
-    clearTimeout(this.flushTimer);
-    this.flushTimer = undefined;
-    const s = this.shown;
-    if (!s || !this.pending.length) return;
-    const data = this.pending.length === 1 ? this.pending[0]! : Buffer.concat(this.pending);
-    this.pending = [];
-    this.pendingBytes = 0;
+  private flush(s: Shown): void {
+    clearTimeout(s.flushTimer);
+    s.flushTimer = undefined;
+    if (this.shown.get(s.seq) !== s || !s.pending.length) return;
+    const data = s.pending.length === 1 ? s.pending[0]! : Buffer.concat(s.pending);
+    s.pending = [];
+    s.pendingBytes = 0;
     this.on.term({ kind: 'data', seq: s.seq, data });
   }
 
@@ -390,14 +412,13 @@ export class TerminalHub {
       const after = link.machine ? `after ${link.machine} restarted` : 'after the restart';
       this.on.notice(fresh === 1 ? `A terminal came back ${after}; open it to run it again.` : `${fresh} terminals came back ${after}; open one to run it again.`, 'info');
     }
-    // The terminal on screen is no longer listed: it was closed elsewhere.
-    const s = this.shown;
-    if (s && (s.ref.machine ?? '') === key && link.open && !link.terminals.some((t) => t.id === s.ref.id)) {
-      const seqNo = s.seq;
-      this.detach();
-      this.on.term({ kind: 'closed', seq: seqNo });
-      this.on.notice(`The terminal${here(link.machine)} was closed.`, 'info');
+    // A terminal on screen is no longer listed: it was closed elsewhere.
+    const gone = link.open ? [...this.shown.values()].filter((s) => (s.ref.machine ?? '') === key && !link.terminals.some((t) => t.id === s.ref.id)) : [];
+    for (const s of gone) {
+      this.detach(s.seq);
+      this.on.term({ kind: 'closed', seq: s.seq });
     }
+    if (new Set(gone.map((s) => s.ref.id)).size) this.on.notice(`The terminal${here(link.machine)} was closed.`, 'info');
     this.on.list(this.groups());
   }
 
@@ -423,12 +444,12 @@ export class TerminalHub {
           this.noted.delete(key);
           this.waitingNoted.delete(key);
           changed = true;
-          if (this.shown?.ref.machine === key) {
-            const seqNo = this.shown.seq;
-            this.detach();
-            this.on.term({ kind: 'closed', seq: seqNo });
-            this.on.notice(`The machine ${key} was removed.`, 'info');
+          const gone = [...this.shown.values()].filter((s) => s.ref.machine === key);
+          for (const s of gone) {
+            this.detach(s.seq);
+            this.on.term({ kind: 'closed', seq: s.seq });
           }
+          if (gone.length) this.on.notice(`The machine ${key} was removed.`, 'info');
         }
         for (const name of names) {
           if (this.links.has(name)) continue;

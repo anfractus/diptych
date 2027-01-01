@@ -114,6 +114,22 @@ export const PlusIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** A pane split in two, side by side. */
+export const SplitRightIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+    <path d="M8 2.75v10.5" />
+  </Icon>
+);
+
+/** A pane split in two, one above the other. */
+export const SplitDownIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+    <path d="M1.75 8h12.5" />
+  </Icon>
+);
+
 export const MinusIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M3.25 8h9.5" />

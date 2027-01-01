@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Preview } from '@diptych/client/files/browser.js';
 import type { DiffView } from '@diptych/client/files/changes.js';
 import type { Term, TermRef } from '@diptych/client/terminal/link.js';
-import { HOME_WORKSPACE, workspacesOf, type Workspace } from '@diptych/client/terminal/workspaces.js';
+import { closePane, focusedPane, leaves, MAX_PANES, paneOf, place as placeTerm, prune, resizeSplit, sameRef, split, type SplitWay } from '@diptych/client/terminal/panes.js';
+import { folderKey, HOME_WORKSPACE, workspacesOf, type Workspace } from '@diptych/client/terminal/workspaces.js';
 import type { AttachmentInput, CatalogEntry, Chat, ChatSummary, DownloadState, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
 import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
@@ -17,6 +18,7 @@ import { Home, NoTerminal } from './Home.js';
 import { BackIcon, ExtensionsIcon, ForwardIcon, GearIcon, HomeIcon, Logo, MoonIcon, PanelIcon, PlusIcon, TerminalIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
 import { SearchPalette } from './SearchPalette.js';
+import { loadLayouts, saveLayouts, spaceId, withLayout } from './layouts.js';
 import { doneSince, loadSeen, saveSeen, withSeen } from './seen.js';
 import { mod, Sidebar, type CoreSetup } from './Sidebar.js';
 import { termKey } from './TerminalList.js';
@@ -66,6 +68,13 @@ interface Stream {
 
 /** The terminal's size before it is drawn, for starting a program. */
 const START_SIZE = { cols: 120, rows: 32 };
+/** A terminal just started may not be listed yet: its pane stays this long before it counts as gone. */
+const FRESH_MS = 15000;
+
+interface SpaceList {
+  group: TermGroup;
+  workspaces: Workspace<Term>[];
+}
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ kind: 'starting' });
@@ -104,6 +113,11 @@ export function App() {
   const coreMissingRef = useRef(coreMissing);
   coreMissingRef.current = coreMissing;
   const [view, setView] = useState<View>({ kind: 'home' });
+  // Each space's panes, and the terminals started from here that may not be listed yet.
+  const [layouts, setLayouts] = useState(loadLayouts);
+  useEffect(() => saveLayouts(layouts), [layouts]);
+  const fresh = useRef(new Map<string, number>());
+  const spacesRef = useRef<SpaceList[]>([]);
   // The terminal last shown, for coming back to the terminal section; the same for an extension's page.
   const lastTerm = useRef<TermRef | null>(null);
   const lastExt = useRef<string | null>(null);
@@ -342,6 +356,18 @@ export function App() {
     async (machine: string | undefined, folder?: string): Promise<boolean> => {
       try {
         const ref = await api.terminals.create(machine, START_SIZE.cols, START_SIZE.rows, folder);
+        fresh.current.set(termKey(ref), Date.now());
+        // In a space split in panes, it takes the place of the terminal in the pane with the keys.
+        const g = spacesRef.current.find((x) => x.group.machine === machine);
+        const key = folder === undefined ? HOME_WORKSPACE : folderKey(folder);
+        const w = g?.workspaces.find((x) => x.key === key);
+        if (w) {
+          const id = spaceId(machine, w.key);
+          setLayouts((all) => {
+            const l = all.get(id);
+            return l ? withLayout(all, id, placeTerm(l, ref)) : all;
+          });
+        }
         setView({ kind: 'terminal', ref });
         return true;
       } catch (err) {
@@ -553,20 +579,103 @@ export function App() {
     setFiles(null);
   }, [filesShown]);
 
+  /** The terminal with the keys: the one in the focused pane. */
   const shownTerm = view.kind === 'terminal' ? view.ref : null;
-  const shownInfo = shownTerm ? listed.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
+  const infoOf = (r: TermRef) => listed.find((g) => g.machine === r.machine)?.terminals.find((t) => t.id === r.id);
+  const shownInfo = shownTerm ? infoOf(shownTerm) : undefined;
   if (shownTerm) lastTerm.current = shownTerm;
-  // The terminal on screen, in a window that has the user, has been seen: its done is over.
-  const shownKey = shownTerm ? termKey(shownTerm) : undefined;
-  const rawShown = shownTerm ? groups.find((g) => g.machine === shownTerm.machine)?.terminals.find((t) => t.id === shownTerm.id) : undefined;
-  const shownDone = rawShown && focused ? doneSince(rawShown) : undefined;
-  useEffect(() => {
-    if (shownKey === undefined || shownDone === undefined) return;
-    setSeen((cur) => ((cur.get(shownKey) ?? -Infinity) >= shownDone ? cur : new Map(cur).set(shownKey, shownDone)));
-  }, [shownKey, shownDone]);
   // The space of the terminal on screen: its terminals are the tabs above it.
-  const spaces = useMemo(() => listed.map((g) => ({ group: g, workspaces: workspacesOf(g.terminals, g.home) })), [listed]);
+  const spaces = useMemo<SpaceList[]>(() => listed.map((g) => ({ group: g, workspaces: workspacesOf(g.terminals, g.home) })), [listed]);
+  spacesRef.current = spaces;
   const shownSpace = shownTerm ? spaces.find((s) => s.group.machine === shownTerm.machine)?.workspaces.find((w) => w.terminals.some((t) => t.id === shownTerm.id)) : undefined;
+
+  // The panes of that space. A terminal just started is not listed yet: its space is the one whose panes have it.
+  const shownSpaceId = !shownTerm ? undefined : shownSpace ? spaceId(shownTerm.machine, shownSpace.key) : [...layouts].find(([, l]) => paneOf(l, shownTerm))?.[0];
+  const storedLayout = shownSpaceId ? layouts.get(shownSpaceId) : undefined;
+  const shownGroup = shownTerm ? groups.find((g) => g.machine === shownTerm.machine) : undefined;
+  // Panes whose terminal is gone go; the rest share their room.
+  const keptLayout =
+    storedLayout && shownTerm && shownGroup?.state === 'ready'
+      ? prune(
+          storedLayout,
+          (r) => sameRef(r, shownTerm) || Date.now() - (fresh.current.get(termKey(r)) ?? -Infinity) < FRESH_MS || shownGroup.terminals.some((t) => t.id === r.id),
+        )
+      : storedLayout;
+  const layout = shownTerm ? placeTerm(keptLayout, shownTerm) : undefined;
+  useEffect(() => {
+    if (shownSpaceId && layout) setLayouts((all) => withLayout(all, shownSpaceId, layout));
+  }, [shownSpaceId, layout]);
+
+  // The terminals on screen, in a window that has the user, have been seen: their done is over.
+  const seenNow = (focused && layout ? leaves(layout.root) : []).flatMap((l) => {
+    const raw = groups.find((g) => g.machine === l.ref.machine)?.terminals.find((t) => t.id === l.ref.id);
+    const done = raw ? doneSince(raw) : undefined;
+    return done === undefined ? [] : [[termKey(l.ref), done] as const];
+  });
+  const seenKey = seenNow.map(([k, d]) => `${k}=${d}`).join(' ');
+  useEffect(() => {
+    if (!seenNow.length) return;
+    setSeen((cur) => {
+      let next = cur;
+      for (const [k, d] of seenNow) {
+        if ((next.get(k) ?? -Infinity) >= d) continue;
+        if (next === cur) next = new Map(cur);
+        next.set(k, d);
+      }
+      return next;
+    });
+  }, [seenKey]);
+
+  /** A new terminal in the space's folder, in a new pane beside or below one. */
+  const splitPane = async (way: SplitWay, paneId: string) => {
+    if (!shownTerm || !layout) return;
+    if (!shownSpaceId) {
+      notify('This terminal is still starting. Split it in a moment.', 'info');
+      return;
+    }
+    if (leaves(layout.root).length >= MAX_PANES) {
+      notify(`A space shows at most ${MAX_PANES} terminals at once.`, 'info');
+      return;
+    }
+    const from = shownTerm;
+    const id = shownSpaceId;
+    try {
+      const ref = await api.terminals.create(from.machine, START_SIZE.cols, START_SIZE.rows, shownSpace && shownSpace.key !== HOME_WORKSPACE ? shownSpace.folder : undefined);
+      fresh.current.set(termKey(ref), Date.now());
+      setLayouts((all) => withLayout(all, id, split(placeTerm(all.get(id), from), paneId, way, ref)));
+      setView({ kind: 'terminal', ref });
+    } catch (err) {
+      notify((err as Error).message, 'error');
+    }
+  };
+  /** Takes a pane away; its terminal keeps running, in the tabs. */
+  const closePaneIn = (paneId: string) => {
+    if (!layout || !shownSpaceId) return;
+    const next = closePane(layout, paneId);
+    if (!next) return;
+    setLayouts((all) => withLayout(all, shownSpaceId, next));
+    setView({ kind: 'terminal', ref: focusedPane(next).ref });
+  };
+  const focusPane = (paneId: string) => {
+    const leaf = layout && leaves(layout.root).find((l) => l.id === paneId);
+    if (leaf) setView({ kind: 'terminal', ref: leaf.ref });
+  };
+  const resizePanes = (splitId: string, ratio: number) => {
+    if (!shownSpaceId) return;
+    setLayouts((all) => {
+      const l = all.get(shownSpaceId);
+      return l ? withLayout(all, shownSpaceId, resizeSplit(l, splitId, ratio)) : all;
+    });
+  };
+  /** A terminal closed from its pane: the pane goes too, when it was not the only one. */
+  const termClosed = (ref: TermRef) => {
+    const at = layout && leaves(layout.root).length > 1 ? paneOf(layout, ref) : undefined;
+    const next = at && layout ? closePane(layout, at.id) : undefined;
+    if (next && shownSpaceId) {
+      setLayouts((all) => withLayout(all, shownSpaceId, next));
+      setView({ kind: 'terminal', ref: focusedPane(next).ref });
+    } else setView({ kind: 'terminal', ref: null });
+  };
   // Each space's terminal last on screen, to go back to when the space is opened.
   const lastInSpace = useRef(new Map<string, string>());
   if (shownTerm && shownSpace) lastInSpace.current.set(`${shownTerm.machine ?? ''}\u0000${shownSpace.key}`, termKey(shownTerm));
@@ -768,17 +877,21 @@ export function App() {
           ) : (
             <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} onNotice={notify} />
           )
-        ) : shownTerm ? (
+        ) : shownTerm && layout ? (
           <TerminalView
-            termRef={shownTerm}
-            info={shownInfo}
+            layout={layout}
+            infoOf={infoOf}
             tabs={shownSpace?.terminals ?? (shownInfo ? [shownInfo] : [])}
             space={shownSpace ? (shownTerm.machine ? `${shownSpace.name} on ${shownTerm.machine}` : shownSpace.name) : undefined}
             onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
+            onFocusPane={focusPane}
             onNewTab={() => void newTerm(shownTerm.machine, shownSpace && shownSpace.key !== HOME_WORKSPACE ? shownSpace.folder : undefined)}
+            onSplit={(way, paneId) => void splitPane(way, paneId)}
+            onClosePane={closePaneIn}
+            onResizeSplit={resizePanes}
             theme={theme}
             onNotice={notify}
-            onClosed={() => setView({ kind: 'terminal', ref: null })}
+            onClosed={termClosed}
             onOpenFiles={(kind) => void openFiles(kind, shownTerm.machine, shownInfo?.cwd)}
           />
         ) : view.kind === 'extensions' ? (

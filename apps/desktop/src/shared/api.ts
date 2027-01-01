@@ -199,12 +199,17 @@ export interface DiptychApi {
     pickFolder(cols: number, rows: number): Promise<TermRef | null>;
     /** The git branch of each folder on a machine (at most 64), for the list of spaces. */
     branches(machine: string | undefined, folders: string[]): Promise<SpaceBranch[]>;
+    /**
+     * Shows a terminal under `seq`, a number the window gives each time it shows one. Each pane has
+     * its own; events carry it. A terminal shown under `seq` before is taken off first.
+     */
     attach(seq: number, ref: TermRef, cols: number, rows: number): Promise<AttachResult>;
     onEvent(fn: (e: TermEvent) => void): () => void;
-    /** Key presses and pasted text; `binary` for bytes that are not UTF-8 (some mouse reports). */
-    input(data: string, binary?: boolean): void;
-    resize(cols: number, rows: number): void;
-    detach(): void;
+    /** Key presses and pasted text for the terminal shown under `seq`; `binary` for bytes that are not UTF-8 (some mouse reports). */
+    input(seq: number, data: string, binary?: boolean): void;
+    resize(seq: number, cols: number, rows: number): void;
+    /** Stops showing the terminal under `seq`, or every one when left out. */
+    detach(seq?: number): void;
     kill(ref: TermRef): Promise<void>;
     resume(ref: TermRef, shell: boolean): Promise<void>;
     /** A notification about a terminal was clicked: show it. */

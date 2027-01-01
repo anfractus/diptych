@@ -2831,7 +2831,8 @@ kbd {
 
 .term-card {
   position: relative;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   background: var(--term-bg);
@@ -2928,6 +2929,180 @@ kbd {
 
 .banner:not(:has(button)) {
   padding: 8px 14px;
+}
+
+/* The panes: each one terminal, placed by the layout; the lines between them move. */
+.panes {
+  position: relative;
+  height: 100%;
+}
+
+.term-pane {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.term-pane .banner {
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panes.many .term-pane.focused .term-card {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+/* With more than one pane, each says what it shows. */
+.tp-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 26px;
+  padding: 0 2px 0 6px;
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.term-pane.focused .tp-head {
+  color: var(--text-2);
+}
+
+.tp-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  color: var(--faint);
+}
+
+.tp-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pane-divider {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+
+.pane-divider.row {
+  cursor: col-resize;
+}
+
+.pane-divider.column {
+  cursor: row-resize;
+}
+
+.pane-divider::after {
+  content: '';
+  position: absolute;
+  border-radius: 1px;
+  background: transparent;
+  transition: background-color 0.12s;
+}
+
+.pane-divider.row::after {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+}
+
+.pane-divider.column::after {
+  left: 0;
+  right: 0;
+  top: calc(50% - 1px);
+  height: 2px;
+}
+
+.pane-divider:hover::after,
+body:is(.resizing-row, .resizing-column) .pane-divider::after {
+  background: var(--line-strong);
+}
+
+body.resizing-row,
+body.resizing-row * {
+  cursor: col-resize !important;
+  user-select: none;
+}
+
+body.resizing-column,
+body.resizing-column * {
+  cursor: row-resize !important;
+  user-select: none;
+}
+
+/* A pane's menu, where it was right-clicked. */
+.pane-menu {
+  position: fixed;
+  z-index: 20;
+  width: 220px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  animation: drop 0.12s ease-out;
+}
+
+.pane-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-inner);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: left;
+}
+
+.pane-menu button:hover:not(:disabled),
+.pane-menu button:focus-visible {
+  outline: none;
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pane-menu button:disabled {
+  color: var(--faint);
+}
+
+.pane-menu kbd {
+  margin-left: auto;
+}
+
+.split-btns {
+  display: flex;
+  gap: 4px;
+}
+
+/* A tab on screen in another pane. */
+.term-tab.shown {
+  color: var(--text-2);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .plus {

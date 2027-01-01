@@ -324,9 +324,9 @@ function registerRequests(): void {
   handle('term:pick-folder', (cols, rows) => pickTerminalFolder(check.size(cols, rows)));
   handle('term:branches', (machine, folders) => terminals().branches(check.machine(machine), check.folders(folders)));
   handle('term:attach', (seq, ref, cols, rows) => terminals().attach(check.seq(seq), check.termRef(ref), check.size(cols, rows)));
-  listen('term:input', (data, binary) => terminals().input(check.text(data), binary === true));
-  listen('term:resize', (cols, rows) => terminals().resize(check.size(cols, rows)));
-  listen('term:detach', () => terminals().detach());
+  listen('term:input', (seq, data, binary) => terminals().input(check.seq(seq), check.text(data), binary === true));
+  listen('term:resize', (seq, cols, rows) => terminals().resize(check.seq(seq), check.size(cols, rows)));
+  listen('term:detach', (seq) => terminals().detach(seq === undefined || seq === null ? undefined : check.seq(seq)));
   handle('term:kill', (ref) => terminals().kill(check.termRef(ref)));
   handle('term:resume', (ref, shell) => terminals().resume(check.termRef(ref), shell === true));
 
