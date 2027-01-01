@@ -48,8 +48,9 @@ serve({
     // Signing in again to this account, or to another one: then the person picks it in the browser.
     const existing = !add && typeof prev?.client_id === 'string' ? (prev as ChatGptRecord) : undefined;
     const rec = await login({ hostId, existing, onUrl: open, signal });
-    // Each registration is an account of its own: its client_id tells it apart.
-    return { secrets: asSecrets(rec), status: statusOf(rec), key: rec.client_id };
+    // Each registration has a client_id of its own; the person is who tells one account from another,
+    // so adding an account kept already replaces it (and Diptych signs the old registration out).
+    return { secrets: asSecrets(rec), status: statusOf(rec), key: rec.sub ?? rec.client_id };
   },
   async signOut({ secrets }) {
     const rec = record(secrets);

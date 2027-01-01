@@ -185,9 +185,9 @@ The sign-in has 6 minutes to finish; `signal` is aborted if the person cancels. 
 With `"multipleAccounts": true`, Diptych keeps each account's secrets apart and gives every request those of the account in use; whatever `save` keeps goes to the account the request was for, even if the person has put another one in use since. Two more things are yours to do:
 
 - `signIn` gets `add: true` when the person adds another account. `secrets` are then the account in use's: keep from them only what belongs to this computer whatever the account (an id for the computer, say), and start a sign-in of its own, not a sign-in again to that account.
-- `signIn` returns a `key` as well: something that tells one account from another, such as the id your provider issues for the sign-in. Signing in to an account Diptych keeps already, under the same key, replaces it instead of adding it twice. The key stays with Diptych and no app sees it.
+- `signIn` returns a `key` as well: something that tells one person's account from another's, such as the user id your provider gives. Adding an account Diptych keeps already, under the same key, replaces it instead of listing it twice, and Diptych calls `signOut` with the replaced account's secrets, in the background, if they differ from the new ones. The key stays with Diptych and no app sees it.
 
-Signing out of one of several accounts forgets it; Diptych keeps the secrets `signOut` returns only for the last one.
+`signOut` ends only the sign-in whose secrets it gets, never the person's other sign-ins. Signing out of one of several accounts forgets it; Diptych keeps the secrets `signOut` returns only for the last one.
 
 When tokens are refreshed during `models` or `chat`, call `save(secrets, status)` with everything to keep, in one call: the access token, when it expires, what it may do and the refresh token, together. `status` is `{ configured, account?, detail?, link? }`: `account` names who is signed in, `detail` is one line about the account, `link` a page that helps. Never put a key or token in it. Secrets can be up to 256 KB.
 

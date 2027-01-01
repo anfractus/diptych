@@ -792,12 +792,22 @@ export class Extensions {
     } else if (account !== undefined && s?.account === account) {
       const same = key ? list.findIndex((a) => a.key === key) : -1;
       const next = fresh(same >= 0 ? list[same].account : account);
-      if (same >= 0) list.splice(same, 1);
+      if (same >= 0) this.signOutReplaced(id, list.splice(same, 1)[0], secrets);
       list.unshift(next);
       s.landed = next.account;
     } else if (account === undefined) list.push(fresh(FIRST_ACCOUNT));
     else return;
     this.keepAll(id, list);
+  }
+
+  /**
+   * An account that a new sign-in to the same person replaced: its own sign-in ends, in the
+   * background, unless it is the new one. Whatever that saves is dropped: it names no account kept.
+   */
+  private signOutReplaced(id: string, old: SavedAccount, secrets: Secrets): void {
+    const l = this.find(id);
+    if (!l || JSON.stringify(old.secrets) === JSON.stringify(secrets)) return;
+    this.proc(l).request('signout', { secrets: old.secrets, account: newAccountId() }).catch(() => undefined);
   }
 
   /** Keeps an extension's new secrets and status. */

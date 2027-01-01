@@ -631,6 +631,18 @@ test('ChatGPT: several accounts, each with a registration of its own, one of the
     assert.match(wrong.fin[2], /different ChatGPT account\. To use it as well, add it as another account\./);
     assert.equal(info().accounts.length, 2);
 
+    // Adding an account kept already: the new registration takes its place, in use, and the old one is signed out.
+    const oldWork = creds.extensions[CHATGPT].others[0].secrets;
+    const revokedBefore = mock.state.revoked.length;
+    const twice = await signInAs(WORK, { add: true });
+    assert.deepEqual(twice.fin, [CHATGPT, true, undefined, 'work@example.com']);
+    assert.deepEqual(info().accounts.map((x) => [x.id, x.account, x.active]), [[personalId, 'user@example.com', false], [workId, 'work@example.com', true]]);
+    assert.notEqual(creds.extensions[CHATGPT].secrets.client_id, oldWork.client_id);
+    const gone = () => mock.state.revoked.slice(revokedBefore).map((r) => r.client_id);
+    for (let i = 0; i < 100 && !gone().length; i++) await sleep(20);
+    assert.deepEqual(gone(), [oldWork.client_id]);
+    reg.useAccount(CHATGPT, personalId);
+
     // Two accounts refreshing at once each get their own tokens.
     const [a, b] = [creds.extensions[CHATGPT].secrets, creds.extensions[CHATGPT].others[0].secrets];
     const [fa, fb] = await Promise.all([siwc.ensureFresh({ ...a, expires_at: 1 }, () => {}), siwc.ensureFresh({ ...b, expires_at: 1 }, () => {})]);
