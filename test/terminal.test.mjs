@@ -21,6 +21,7 @@ import {
 import { TermScreen, translateInput } from '../packages/tui/dist/terminal/screen.js';
 import { MOUSE_OFF, encodeMouse, isMouseInput, mouseOn, splitMouse } from '../packages/tui/dist/terminal/mouse.js';
 import { activityOf, cleanText, commandText, describeActivity, needsAttention } from '../packages/client/dist/terminal/activity.js';
+import { agentsOf, folderKey, workspacesOf } from '../packages/client/dist/terminal/workspaces.js';
 import { CoreLink, listMachines, termKey } from '../packages/client/dist/terminal/link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -264,6 +265,49 @@ test('What programs report is summed up for the list and the header', () => {
   assert.equal(cleanText(' two\n lines '), 'two lines');
   assert.ok(needsAttention('done') && needsAttention('blocked') && needsAttention('error'));
   assert.ok(!needsAttention('working') && !needsAttention('idle'));
+});
+
+test('Terminals are gathered by the folder they started in, and agents listed by what needs the user', () => {
+  const t = (id, cwd, records) => ({ id, argv: [], labels: {}, cols: 80, rows: 24, status: 'running', attached: 0, created_at: 0, cwd, program_status: records });
+  const list = [
+    t('1', 'C:\\code\\diptych', [{ state: 'working', since: 5 }]),
+    t('2', '/home/me'),
+    t('3', 'c:/Code/diptych/', [{ state: 'done', since: 9 }]),
+    t('4', '/srv/web'),
+    t('5', undefined, [{ state: 'blocked', since: 1 }]),
+    t('6', 'C:\\code\\web', [{ state: 'idle', since: 2 }]),
+    t('7', '/home/me/notes', [{ state: 'error', since: 3 }]),
+  ];
+  // The same folder however it is written; Windows paths do not mind case.
+  assert.equal(folderKey('C:\\Code\\Diptych\\'), 'c:/code/diptych');
+  assert.equal(folderKey('/srv/Web/'), '/srv/Web');
+  assert.equal(folderKey('/'), '/');
+  const ws = workspacesOf(list, '/home/me');
+  // In the order their first terminal came; the home folder and no folder are one workspace.
+  assert.deepEqual(ws.map((w) => [w.key, w.name, w.terminals.map((x) => x.id)]), [
+    ['c:/code/diptych', 'diptych', ['1', '3']],
+    ['~', '~', ['2', '5']],
+    ['/srv/web', 'srv/web', ['4']],
+    ['c:/code/web', 'code/web', ['6']],
+    ['/home/me/notes', 'notes', ['7']],
+  ]);
+  // A new terminal of the workspace starts where its first one did.
+  assert.equal(ws[0].folder, 'C:\\code\\diptych');
+  assert.equal(ws[1].folder, '/home/me');
+  // The most pressing state of its terminals.
+  assert.deepEqual(ws.map((w) => w.state), ['done', 'blocked', undefined, 'idle', 'error']);
+  // Without the machine's home folder, a terminal that started there has its own workspace.
+  assert.deepEqual(workspacesOf(list.slice(0, 2)).map((w) => w.name), ['diptych', 'me']);
+  // Waiting for the user, failed, finished, working, idle; of equals, the latest first.
+  const agents = agentsOf(ws);
+  assert.deepEqual(agents.map((a) => [a.terminal.id, a.status.state, a.workspaceName]), [
+    ['5', 'blocked', '~'],
+    ['7', 'error', 'notes'],
+    ['3', 'done', 'diptych'],
+    ['1', 'working', 'diptych'],
+    ['6', 'idle', 'code/web'],
+  ]);
+  assert.deepEqual(agentsOf([{ key: 'x', name: 'x', terminals: [t('8', '/x', [{ state: 'done', since: 1 }]), t('9', '/x', [{ state: 'done', since: 4 }])] }]).map((a) => a.terminal.id), ['9', '8']);
 });
 
 test('Commands to run again are shown on one line, as they are', () => {
