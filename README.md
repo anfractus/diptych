@@ -169,9 +169,11 @@ Folders sit on the left and open in place with `→` or `enter`. The selected fi
 
 See what you or your agents changed since the last commit. Type `/diff` in a git repository, `/diff ~/code/web` for another one, or `/diff my-server ~/app` for one on your servers. Press `d` on a terminal in the list to see the changes in its folder, or `d` in the file view.
 
-Changed files are listed on the left with what happened to them (`M` changed, `A` added, `D` deleted, `R` renamed, `?` not added to git yet) and how many lines each gained and lost. The selected file's changes are on the right, with the line numbers of the last commit and of the file now. Press `enter` to give the diff the whole view, and `s` to switch between one column and side by side; with room enough, diffs are side by side by themselves. Staged or not, everything that differs from the last commit is shown.
+Changed files are listed on the left with what happened to them (`M` changed, `A` added, `D` deleted, `R` renamed, `?` not added to git yet) and how many lines each gained and lost. The selected file's changes are on the right, with the line numbers of the last commit and of the file now. Press `enter` to give the diff the whole view, and `s` to switch between one column and side by side; with room enough, diffs are side by side by themselves. In the terminal app, staged or not, everything that differs from the last commit is shown together.
 
-The list keeps up as you work: save a file, let an agent edit one, or make a commit, and it changes with it. Press `f` to see the selected file in the file view. Diptych only reads your repository: git runs without taking any lock, so it never gets in the way of the git commands you or your agents run.
+In the desktop app, what is staged is listed apart from the rest, so you can shape a commit without leaving the window. Stage or unstage a file from its row or with `space`, or just one part of it from the diff, then write a message and press **Commit** or `ctrl+enter`. Before it does anything, Diptych asks git again: if a file changed since you looked at it, nothing is staged or committed until you have seen what changed. Nothing is ever pushed, pulled or thrown away.
+
+The list keeps up as you work: save a file, let an agent edit one, or make a commit, and it changes with it. Press `f` to see the selected file in the file view. Looking takes no lock in your repository, so it never gets in the way of the git commands you or your agents run.
 
 ## Attachments
 
