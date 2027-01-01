@@ -63,6 +63,7 @@ const api: DiptychApi = {
   addExtensionFolder: () => invoke('extensions:add-folder'),
   onSettings: (fn) => listen('settings:shown', fn),
   setWindowTheme: (theme) => ipcRenderer.send('window:theme', theme),
+  dimWindowButtons: (dimmed) => ipcRenderer.send('window:dim', dimmed),
 };
 
 contextBridge.exposeInMainWorld('diptych', api);

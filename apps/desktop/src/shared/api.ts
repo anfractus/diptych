@@ -224,6 +224,8 @@ export interface DiptychApi {
   onSettings(fn: (shown: SettingsShown | null) => void): () => void;
   /** Draws the system's window buttons in the page's colors. */
   setWindowTheme(theme: WindowTheme): void;
+  /** Dims the system's window buttons with the page, while something of its own (the search) sits over it. */
+  dimWindowButtons(dimmed: boolean): void;
 }
 
 /** What the settings window may change besides keys and sign-in. */

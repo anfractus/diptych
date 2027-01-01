@@ -203,10 +203,13 @@ const WINDOW_COLORS: Record<WindowTheme, { color: string; buttons: string; dimme
   dark: { color: '#1f1f1f', buttons: '#191919', dimmed: '#0d0d0d', symbolColor: '#c2c2c2' },
 };
 
+/** Whether the main page has dimmed itself under something of its own, as the search. */
+let pageDimmed = false;
+
 /** The system's window buttons, drawn in the page's colors. */
 function buttons(theme: WindowTheme): { color: string; symbolColor: string; height: number } {
   const c = WINDOW_COLORS[theme];
-  return { color: settingsView ? c.dimmed : c.buttons, symbolColor: c.symbolColor, height: TITLEBAR_HEIGHT };
+  return { color: settingsView || pageDimmed ? c.dimmed : c.buttons, symbolColor: c.symbolColor, height: TITLEBAR_HEIGHT };
 }
 
 /** The theme the last page asked for; a new window starts in it. */
@@ -337,6 +340,10 @@ function registerRequests(): void {
   listen('settings:open', (page) => openSettings(page === undefined ? undefined : check.settingsPage(page)));
   handle('extensions:add-folder', () => addExtensionFolder());
   listen('window:theme', (theme) => paintFrame(win, check.windowTheme(theme)));
+  listen('window:dim', (dimmed) => {
+    pageDimmed = check.flag(dimmed);
+    paintButtons();
+  });
 
   // The settings page, and nothing else.
   handle('settings:state', () => accounts.state(), fromSettings);
@@ -423,15 +430,21 @@ function settingsBounds(): Rectangle {
   return { x: Math.round((w - width) / 2), y: TITLEBAR_HEIGHT + Math.round((room - height) / 2), width, height };
 }
 
-/** Tells the main window's page where the settings are, or that they are closed, so it can dim itself. */
+/** Dims the window's buttons with the page, when the settings or the page's own dimming cover it, and brings them back after. */
 let buttonsDimmed = false;
 
+function paintButtons(): void {
+  if (!win || win.isDestroyed() || process.platform === 'darwin') return;
+  const dimmed = Boolean(settingsView) || pageDimmed;
+  if (buttonsDimmed === dimmed) return;
+  buttonsDimmed = dimmed;
+  win.setTitleBarOverlay(buttons(windowTheme));
+}
+
+/** Tells the main window's page where the settings are, or that they are closed, so it can dim itself. */
 function sayWhereSettingsAre(): void {
   if (!win || win.isDestroyed()) return;
-  if (process.platform !== 'darwin' && buttonsDimmed !== Boolean(settingsView)) {
-    buttonsDimmed = Boolean(settingsView);
-    win.setTitleBarOverlay(buttons(windowTheme));
-  }
+  paintButtons();
   win.webContents.send('settings:shown', settingsView ? { ...settingsBounds(), radius: SETTINGS_RADIUS } : null);
 }
 

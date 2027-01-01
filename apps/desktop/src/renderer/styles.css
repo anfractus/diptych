@@ -924,7 +924,8 @@ kbd {
 }
 
 /* The shortcut is a quiet note at the end of the row, not a key cap. */
-.item.new-chat kbd {
+.item:is(.new-chat, .side-search-open) kbd {
+  margin-left: auto;
   height: auto;
   padding: 0;
   border: 0;
@@ -932,6 +933,234 @@ kbd {
   box-shadow: none;
   font: 400 12px var(--sans);
   color: var(--muted);
+}
+
+.item.side-search-open {
+  flex: none;
+}
+
+/* ---------- Search (Ctrl+K): a panel over the window, the field, the kinds, the results, the keys ---------- */
+
+.sp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 14vh;
+  /* The settings' dimming: the window's buttons are dimmed to match it (main.ts WINDOW_COLORS.dimmed). */
+  background: var(--scrim);
+  animation: fade-in 0.12s ease-out;
+}
+
+.sp {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, calc(100vw - 48px));
+  max-height: min(580px, 76vh);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--raised);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.sp-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px 8px 18px;
+}
+
+.sp-glass {
+  flex: none;
+  color: var(--muted);
+}
+
+.sp-field {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 15px var(--sans);
+}
+
+.sp-field::placeholder {
+  color: var(--placeholder);
+}
+
+.sp-close {
+  flex: none;
+}
+
+.sp-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The panel is the colour of the usual line in the dark theme: the stronger one shows. */
+:root[data-theme='dark'] :is(.sp-tabs, .sp-foot) {
+  border-color: var(--line-strong);
+}
+
+.sp-tab {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.sp-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sp-tab.on {
+  background: var(--active);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.sp-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.sp-group + .sp-group {
+  margin-top: 4px;
+}
+
+.sp-section {
+  padding: 8px 12px 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.sp-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 36px;
+  padding: 0 8px 0 12px;
+  border-radius: var(--r-ctl);
+  color: var(--text);
+  font-size: 13.5px;
+  cursor: default;
+}
+
+.sp-row.on {
+  background: var(--active);
+}
+
+.sp-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  color: var(--muted);
+}
+
+.sp-row.on .sp-icon {
+  color: var(--text);
+}
+
+.sp-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+
+.sp-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sp-sub {
+  color: var(--faint);
+}
+
+.sp-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sp-state.working {
+  color: var(--busy);
+}
+
+.sp-state.blocked {
+  color: var(--orange);
+}
+
+.sp-state.done {
+  color: var(--ok);
+}
+
+.sp-state.error {
+  color: var(--err);
+}
+
+.sp-enter {
+  flex: none;
+  height: 22px;
+  min-width: 24px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.sp-empty {
+  padding: 30px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sp-foot {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sp-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sp-foot kbd {
+  border-color: transparent;
+  background: var(--active);
+  box-shadow: none;
+  color: var(--text-2);
+}
+
+.sp-foot kbd + kbd {
+  margin-left: 2px;
+}
+
+.sp-foot-end {
   margin-left: auto;
 }
 

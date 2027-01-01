@@ -28,6 +28,8 @@ interface Props {
   theme: Theme;
   onTheme: (theme: Theme) => void;
   onNewChat: () => void;
+  /** Opens the search, as Ctrl+K does. */
+  onSearch: () => void;
   onOpenChat: (id: string) => void;
   onDeleteChat: (id: string) => void;
   /** A terminal in `folder` (as typed, or a workspace's), or the home folder; whether it started. */
@@ -108,11 +110,18 @@ export function Sidebar(p: Props) {
           <span className="item-text">Browse</span>
         </button>
       ) : p.activity === 'chat' ? (
-        <button type="button" className={`item new-chat${drafting ? ' active' : ''}`} onClick={p.onNewChat}>
-          <PlusIcon />
-          <span className="item-text">New chat</span>
-          <kbd>{mod()}N</kbd>
-        </button>
+        <>
+          <button type="button" className={`item new-chat${drafting ? ' active' : ''}`} onClick={p.onNewChat}>
+            <PlusIcon />
+            <span className="item-text">New chat</span>
+            <kbd>{mod()}N</kbd>
+          </button>
+          <button type="button" className="item side-search-open" onClick={p.onSearch}>
+            <SearchIcon />
+            <span className="item-text">Search</span>
+            <kbd>{mod()}K</kbd>
+          </button>
+        </>
       ) : (
         <button type="button" className="item new-chat" disabled={Boolean(p.coreMissing)} onClick={() => setAsking(asking === '' ? null : '')} title="A new workspace on this computer: a terminal in a folder">
           <PlusIcon />
@@ -156,7 +165,7 @@ export function Sidebar(p: Props) {
         ) : (
           <section className="group">
             <h2 className="group-head">
-              <span className="group-label">Chats</span>
+              <span className="group-label">Recents</span>
             </h2>
             <ul>
               {p.chats.map((c) => (

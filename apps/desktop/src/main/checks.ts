@@ -103,11 +103,18 @@ export function settingsPage(v: unknown): SettingsPageId {
   throw new BadRequest('Bad request.');
 }
 
-/** A web address to open in the browser; anything else is refused. */
 export function windowTheme(v: unknown): WindowTheme {
   if (v === 'light' || v === 'dark') return v;
   throw new BadRequest('Bad request.');
 }
+
+/** A yes or a no, and nothing else. */
+export function flag(v: unknown): boolean {
+  if (typeof v === 'boolean') return v;
+  throw new BadRequest('Bad request.');
+}
+
+/** A web address to open in the browser; anything else is refused. */
 
 export function webLink(v: unknown): string | undefined {
   if (typeof v !== 'string' || v.length > 8192) return undefined;

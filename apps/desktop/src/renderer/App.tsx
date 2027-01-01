@@ -13,9 +13,10 @@ import { ChatView } from './ChatView.js';
 import { ExtensionsView, useCatalog, type ExtBusy } from './Extensions.js';
 import { FilesPane } from './FilesPane.js';
 import { Home, NoTerminal } from './Home.js';
-import { BackIcon, ForwardIcon, Logo, PanelIcon, ToneIcon } from './icons.js';
+import { BackIcon, ExtensionsIcon, ForwardIcon, GearIcon, HomeIcon, Logo, MoonIcon, PanelIcon, PlusIcon, TerminalIcon, ToneIcon } from './icons.js';
 import { applyDelta, draftChat, withChat } from './chats.js';
-import { Sidebar, type CoreSetup } from './Sidebar.js';
+import { SearchPalette } from './SearchPalette.js';
+import { mod, Sidebar, type CoreSetup } from './Sidebar.js';
 import { TerminalView } from './TerminalView.js';
 import { BarSlot } from './titlebar.js';
 import { useSidebarHidden, useTheme } from './theme.js';
@@ -467,14 +468,26 @@ export function App() {
     loadCatalog();
   }, [extensionsShown, loadCatalog]);
 
-  // Ctrl+N (⌘N on macOS) starts a chat, Ctrl+, opens the settings. A terminal with the keys keeps them.
+  /** The search over chats, terminals and extensions (SearchPalette): the sidebar's Search and Ctrl+K open it. */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const openTermFromSearch = useCallback((ref: TermRef) => setView({ kind: 'terminal', ref }), []);
+  // The search dims the page, the top row too: the window's buttons, which the system draws, dim with it.
+  useEffect(() => api.dimWindowButtons(searchOpen), [searchOpen]);
+
+  // Ctrl+N (⌘N on macOS) starts a chat, Ctrl+K searches the chats, Ctrl+, opens the settings.
+  // A terminal with the keys keeps them.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = api.platform === 'darwin' ? e.metaKey : e.ctrlKey;
       if (!mod || e.shiftKey || e.altKey) return;
       if (e.key.toLowerCase() === 'n') {
         e.preventDefault();
+        setSearchOpen(false);
         newChat();
+      } else if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((open) => !open);
       } else if (e.key === ',') {
         e.preventDefault();
         api.openSettings();
@@ -700,6 +713,7 @@ export function App() {
             theme={theme}
             onTheme={setTheme}
             onNewChat={newChat}
+            onSearch={() => setSearchOpen(true)}
             onOpenChat={openChat}
             onDeleteChat={deleteChat}
             onNewTerm={newTerm}
@@ -765,6 +779,27 @@ export function App() {
         )}
       </BarSlot.Provider>
       <UsageBar usage={usage} extensions={extensions} selected={settings.provider} />
+      {searchOpen ? (
+        <SearchPalette
+          chats={chats}
+          busyChats={busyChats}
+          groups={groups}
+          extensions={extensions}
+          catalog={catalog.catalog?.entries ?? []}
+          actions={[
+            { id: 'new-chat', title: 'New chat', icon: <PlusIcon size={15} />, keys: `${mod()}N`, run: newChat },
+            { id: 'new-terminal', title: 'New terminal', icon: <TerminalIcon size={15} />, run: coreMissing ? () => pick('terminal') : () => void newTerm(undefined) },
+            { id: 'home', title: 'Go to Home', icon: <HomeIcon size={15} />, run: () => setView({ kind: 'home' }) },
+            { id: 'extensions', title: 'Browse extensions', icon: <ExtensionsIcon size={15} />, run: () => showExtensions(null) },
+            { id: 'settings', title: 'Open Settings', icon: <GearIcon size={15} />, keys: `${mod()},`, run: () => api.openSettings() },
+            { id: 'theme', title: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode', icon: <MoonIcon size={15} />, run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
+          ]}
+          onClose={closeSearch}
+          onOpenChat={openChat}
+          onOpenTerm={openTermFromSearch}
+          onOpenExt={showExtensions}
+        />
+      ) : null}
       <div className="notices" aria-live="polite">
         {notices.map((n) => (
           <div key={n.id} className={`notice ${n.tone}`}>
