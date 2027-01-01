@@ -12,7 +12,8 @@ import { CoreChannel, findCore } from '../packages/client/dist/terminal/core.js'
 import { buildRows, joinPath, parentPath, relativePath, sepOf, sortEntries } from '../packages/client/dist/files/tree.js';
 import { cut, cutStart, formatSize, numberedLines, safeLine } from '../packages/tui/dist/files/text.js';
 import { safeText, splitLines } from '../packages/client/dist/files/text.js';
-import { FileBrowser, describeError } from '../packages/client/dist/files/browser.js';
+import { FileBrowser, describeError, folderOn } from '../packages/client/dist/files/browser.js';
+import { CoreError } from '../packages/client/dist/terminal/core.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -194,6 +195,16 @@ test('Missing folders and an older diptych-core are explained', async () => {
   old.close();
   // Control characters in what diptych-core says are never obeyed either.
   assert.equal(describeError(new Error('nothing is at /tmp/\x1b[2Jx'), undefined), 'Nothing is at /tmp/␛[2Jx');
+});
+
+test('A folder on a machine is found before a terminal starts there', async () => {
+  const answering = (answer) => ({ request: async (method, params) => answer(method, params) });
+  // The machine's diptych-core gives the whole path, from its own home folder.
+  assert.equal(await folderOn(answering((m, p) => ({ path: `/home/me/${p.path}`, entries: [] })), 'vps', 'app'), '/home/me/app');
+  assert.equal(await folderOn(answering(() => ({ entries: [] })), 'vps', 'app'), 'app');
+  await assert.rejects(folderOn(answering(() => { throw new CoreError('nothing is at app', -32001); }), 'vps', 'a\x1b[2Jpp'), { message: 'There is no folder at a␛[2Jpp on vps.' });
+  // An older diptych-core that cannot list folders gets the folder as it was written.
+  assert.equal(await folderOn(answering(() => { throw new CoreError('unknown method', -32601); }), 'old', 'app'), 'app');
 });
 
 const real = process.env.DIPTYCH_CORE ? findCore() : undefined;

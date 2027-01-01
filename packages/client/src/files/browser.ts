@@ -58,6 +58,24 @@ export function describeError(err: unknown, machine: string | undefined, what = 
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/**
+ * Where a folder on a machine is, as a full path. diptych-core finds a path from
+ * the home folder for files but takes a terminal's folder as it is, so a
+ * terminal to start there asks this first. Fails with a message to show when
+ * the folder is not there; a diptych-core too old to list folders gets the
+ * folder as it is.
+ */
+export async function folderOn(ch: CoreChannel, machine: string, folder: string): Promise<string> {
+  try {
+    const list = await ch.request<FolderList>('file.list', { path: folder });
+    return list.path ?? folder;
+  } catch (err) {
+    const e = err as CoreError;
+    if (e?.code === CoreErrorCode.unknownMethod) return folder;
+    throw new Error(e?.code === CoreErrorCode.notFound ? `There is no folder at ${safeText(folder)} on ${machine}.` : `${describeError(err, machine)} (on ${machine})`);
+  }
+}
+
 export class FileBrowser {
   readonly sep: Sep;
   readonly folders = new Map<string, Folder>();

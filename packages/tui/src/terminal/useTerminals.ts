@@ -4,7 +4,7 @@ import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js
 import { Attachment, CoreError, CoreErrorCode, coreMissingMessage, findCore, type ProgramStatus, type TerminalInfo } from '@diptych/client/terminal/core.js';
 import { putCoreOnPath } from '@diptych/client/terminal/install.js';
 import { CoreLink, listMachines, type LinkState, type Term, type TermRef } from '@diptych/client/terminal/link.js';
-import { describeError } from '@diptych/client/files/browser.js';
+import { folderOn } from '@diptych/client/files/browser.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
@@ -391,24 +391,8 @@ export function useTerminals(opts: TerminalsOptions) {
         const ch = await link.connect(true);
         const { cols, rows } = optsRef.current;
         let where = cwd ?? (machine ? undefined : process.cwd());
-        if (machine && where !== undefined) {
-          // diptych-core finds a folder from the home folder for files, not for terminals: ask it
-          // where that folder is, and whether it is there, first.
-          try {
-            const list = await ch.request<{ path?: string }>('file.list', { path: where });
-            where = list.path ?? where;
-          } catch (err) {
-            const e = err as CoreError;
-            // A diptych-core too old to list folders takes the folder as it is.
-            if (e.code !== CoreErrorCode.unknownMethod) {
-              optsRef.current.onMessage(
-                e.code === CoreErrorCode.notFound ? `There is no folder at ${where} on ${machine}.` : `${describeError(err, machine)} (on ${machine})`,
-                'error',
-              );
-              return false;
-            }
-          }
-        }
+        // On a machine, where that folder is, and whether it is there.
+        if (machine && where !== undefined) where = await folderOn(ch, machine, where);
         const info = await ch.start(where === undefined ? { cols, rows } : { cols, rows, cwd: where });
         await link.readList();
         return await show({ machine, id: info.id });
