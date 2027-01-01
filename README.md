@@ -152,7 +152,7 @@ Every terminal diptych-core is running shows up in the list, including ones you 
 
 **Your own servers.** Add a server once with diptych-core (`diptych-core machine add me@my-server`, see its README), and it gets a section of its own in the list, with its terminals and its own **+ New terminal**. You can also type `/terminal my-server`. These terminals run on the server itself, so builds and agents keep going even while your laptop is off, and everything here works the same way: history, the mouse, status marks, and coming back after the server restarts. Diptych talks to each server over a single SSH connection, however many of its terminals you have open. A server that cannot be reached is marked in the list, and Diptych keeps checking on it.
 
-**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Diptych: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Diptych tells you in the status bar and rings the bell, so you can get on with something else while your agents work.
+**Know when an agent needs you.** Programs and coding agents that report their status (with the OSC 7501 escape sequence) show it right in Diptych: `◌` while they work, `✓` when they are done, `!` when they wait for your approval or answer, and `✗` when they fail. The terminal's title bar shows what they are doing, such as `working 40%: Building the app`. When a terminal in the background finishes, fails or starts waiting for you, Diptych tells you in the status bar and rings the bell, so you can get on with something else while your agents work. The desktop app tells you in its window too, and with a system notification while it is not in front: click the notification to open that terminal.
 
 ## Files
 
@@ -261,7 +261,7 @@ If one of these files is ever damaged, Diptych never overwrites it. It moves the
 - [x] Terminals on your own servers over SSH: your agents keep running there, even while your laptop is off
 - [x] See at a glance when an agent is working, done or waiting for you
 - [x] Terminals that come back after you restart your computer
-- [ ] Desktop notifications the moment an agent finishes or needs you
+- [x] Desktop notifications the moment an agent finishes or needs you
 - [x] Claude (with an API key)
 - [x] AI models as extensions, each in a process of its own that can read only its own folder
 - [x] A catalog of extensions, added in one click from Diptych
