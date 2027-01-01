@@ -33,6 +33,7 @@ import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import type { ExtensionInfo } from '@diptych/protocol/types.js';
 import { TITLEBAR_HEIGHT, type SettingsPageId, type Tone, type WindowTheme } from '../shared/api.js';
 import { Accounts } from './accounts.js';
+import { alertFor } from './alerts.js';
 import { ChatBridge } from './chat.js';
 import { FilesHub } from './files.js';
 import * as check from './checks.js';
@@ -52,8 +53,6 @@ const SETTINGS_PAGE = 'settings.html';
 const SCHEME = 'app';
 const ORIGIN = `${SCHEME}://diptych`;
 const TESTING = process.env.DIPTYCH_DESKTOP_TEST === '1';
-/** A bell or system notification at most this often. */
-const ALERT_GAP_MS = 3000;
 
 /** While developing, the page can come from Vite's server on this computer, so changes show at once. */
 const DEV_URL = (() => {
@@ -173,9 +172,11 @@ function onActivity(t: Term, status: ProgramStatus, shown: boolean): void {
   const where = t.machine ? ` on ${t.machine}` : '';
   const what = describeActivity(status);
   const focused = Boolean(win && !win.isDestroyed() && win.isFocused());
-  if (!shown || !focused) send('notice', { text: `"${name}"${where}: ${what}`, tone: status.state === 'done' ? 'ok' : status.state === 'error' ? 'error' : 'info' });
-  if (focused || Date.now() - lastAlert < ALERT_GAP_MS || !Notification.isSupported()) return;
-  lastAlert = Date.now();
+  const now = Date.now();
+  const tell = alertFor({ shown, focused, supported: Notification.isSupported(), lastAlert, now });
+  if (tell.notice) send('notice', { text: `"${name}"${where}: ${what}`, tone: status.state === 'done' ? 'ok' : status.state === 'error' ? 'error' : 'info' });
+  if (!tell.notification) return;
+  lastAlert = now;
   const n = new Notification({ title: `${name}${where}`, body: what, silent: false });
   const ref: TermRef = t.machine ? { machine: t.machine, id: t.id } : { id: t.id };
   n.on('click', () => {

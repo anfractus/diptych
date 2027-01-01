@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { CoreChannel } from '../packages/client/dist/terminal/core.js';
 import { coreAsset, installCommand, installedCore } from '../packages/client/dist/terminal/install.js';
 import { Accounts } from '../apps/desktop/dist/main/accounts.js';
+import { ALERT_GAP_MS, alertFor } from '../apps/desktop/dist/main/alerts.js';
 import { APP_ID } from '../apps/desktop/dist/main/identity.js';
 import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
@@ -422,6 +423,76 @@ test('The hub starts, shows, types into, resizes and closes terminals', async ()
   assert.deepEqual(hub.groups()[0].terminals, []);
   assert.ok(r.notices.some((n) => n.text === 'Terminal closed.' && n.tone === 'ok'));
   hub.close();
+});
+
+test('A program that finishes, fails or needs the user is told about once, as it happens', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-desktop-core-');
+  const r = recorder();
+  const hub = new TerminalHub(r.handlers, { core: MOCK });
+  const a = await hub.create(undefined, { cols: 40, rows: 10 });
+  const b = await hub.create(undefined, { cols: 40, rows: 10 });
+  const stateOf = (h, ref) => h.groups()[0]?.terminals.find((t) => t.id === ref.id)?.program_status?.[0]?.state;
+  let other;
+  let late;
+  try {
+    await hub.attach(1, a, { cols: 40, rows: 10 });
+    await until(() => r.text(1).includes('mock$'), 'the prompt');
+
+    hub.input('status working Building the app\r', false);
+    await until(() => stateOf(hub, a) === 'working', 'the working state');
+    assert.equal(r.activity.length, 0, 'working is not news');
+
+    hub.input('status done All tests passed\r', false);
+    await until(() => r.activity.length === 1, 'the finished program');
+    assert.equal(r.activity[0].t.id, a.id);
+    assert.deepEqual([r.activity[0].s.state, r.activity[0].s.msg, r.activity[0].shown], ['done', 'All tests passed', true]);
+    // Looking again at the same state is not news either.
+    hub.refresh();
+    await new Promise((res) => setTimeout(res, 400));
+    assert.equal(r.activity.length, 1);
+
+    // With another terminal on screen, a program in the first one starts waiting
+    // (reported through a second window, which is how it reaches the first one here).
+    await hub.attach(2, b, { cols: 40, rows: 10 });
+    const r2 = recorder();
+    other = new TerminalHub(r2.handlers, { core: MOCK });
+    await other.attach(1, a, { cols: 40, rows: 10 });
+    await until(() => r2.text(1).includes('mock$'), 'the prompt in the other window');
+    other.input('status blocked Deploy to production?\r', false);
+    await until(() => r.activity.length === 2, 'the waiting program');
+    assert.equal(r.activity[1].t.id, a.id);
+    assert.deepEqual([r.activity[1].s.state, r.activity[1].s.msg, r.activity[1].shown], ['blocked', 'Deploy to production?', false]);
+    other.input('status error rsync failed\r', false);
+    await until(() => r.activity.length === 3, 'the failed program');
+    assert.equal(r.activity[2].s.state, 'error');
+
+    // A window that sees the terminal for the first time tells nothing of what it did before.
+    const r3 = recorder();
+    late = new TerminalHub(r3.handlers, { core: MOCK });
+    late.refresh();
+    await until(() => stateOf(late, a) === 'error', 'the list in the new window');
+    await new Promise((res) => setTimeout(res, 400));
+    assert.equal(r3.activity.length, 0);
+  } finally {
+    hub.close();
+    other?.close();
+    late?.close();
+  }
+});
+
+test('A program that needs the user is told about in the window, and outside it while the window is behind', () => {
+  const at = (o) => alertFor({ shown: false, focused: false, supported: true, lastAlert: 0, now: 100_000, ...o });
+  // Looking at that very terminal: nothing to tell.
+  assert.deepEqual(at({ shown: true, focused: true }), { notice: false, notification: false });
+  // Elsewhere in the window: a notice in the window only.
+  assert.deepEqual(at({ shown: false, focused: true }), { notice: true, notification: false });
+  // The window is behind, even with that terminal on screen: a system notification too.
+  assert.deepEqual(at({ shown: true, focused: false }), { notice: true, notification: true });
+  assert.deepEqual(at({ shown: false, focused: false }), { notice: true, notification: true });
+  // At most one notification every few seconds, and none where the system has none.
+  assert.deepEqual(at({ lastAlert: 100_000 - ALERT_GAP_MS + 1 }), { notice: true, notification: false });
+  assert.deepEqual(at({ lastAlert: 100_000 - ALERT_GAP_MS }), { notice: true, notification: true });
+  assert.deepEqual(at({ supported: false }), { notice: true, notification: false });
 });
 
 test('The app names itself with the id its installer gives the shortcut, so its notifications show', () => {
