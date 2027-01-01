@@ -4,6 +4,7 @@ import { activityOf, needsAttention } from '@diptych/client/terminal/activity.js
 import { Attachment, CoreError, CoreErrorCode, coreMissingMessage, findCore, type ProgramStatus, type TerminalInfo } from '@diptych/client/terminal/core.js';
 import { putCoreOnPath } from '@diptych/client/terminal/install.js';
 import { CoreLink, listMachines, type LinkState, type Term, type TermRef } from '@diptych/client/terminal/link.js';
+import { describeError } from '@diptych/client/files/browser.js';
 import { MOUSE_OFF, encodeMouse, mouseOn, splitMouse, type MouseEvent } from './mouse.js';
 import { LEAVE_KEY, TermScreen, translateInput } from './screen.js';
 
@@ -368,11 +369,12 @@ export function useTerminals(opts: TerminalsOptions) {
   }, [loadMachines]);
 
   /**
-   * Starts a new terminal and shows it: here in the folder the app was started
-   * from, on a machine in its home folder.
+   * Starts a new terminal and shows it: in `cwd` when given (on a machine,
+   * absolute or from its home folder), else here in the folder the app was
+   * started from, on a machine in its home folder.
    */
   const create = useCallback(
-    async (machine?: string): Promise<boolean> => {
+    async (machine?: string, cwd?: string): Promise<boolean> => {
       if (!core) {
         optsRef.current.onMessage(coreMissingMessage(), 'error');
         return false;
@@ -388,7 +390,26 @@ export function useTerminals(opts: TerminalsOptions) {
         if (machine && !link.open) optsRef.current.onMessage(`Connecting to ${machine}…`, 'info');
         const ch = await link.connect(true);
         const { cols, rows } = optsRef.current;
-        const info = await ch.start(machine ? { cols, rows } : { cols, rows, cwd: process.cwd() });
+        let where = cwd ?? (machine ? undefined : process.cwd());
+        if (machine && where !== undefined) {
+          // diptych-core finds a folder from the home folder for files, not for terminals: ask it
+          // where that folder is, and whether it is there, first.
+          try {
+            const list = await ch.request<{ path?: string }>('file.list', { path: where });
+            where = list.path ?? where;
+          } catch (err) {
+            const e = err as CoreError;
+            // A diptych-core too old to list folders takes the folder as it is.
+            if (e.code !== CoreErrorCode.unknownMethod) {
+              optsRef.current.onMessage(
+                e.code === CoreErrorCode.notFound ? `There is no folder at ${where} on ${machine}.` : `${describeError(err, machine)} (on ${machine})`,
+                'error',
+              );
+              return false;
+            }
+          }
+        }
+        const info = await ch.start(where === undefined ? { cols, rows } : { cols, rows, cwd: where });
         await link.readList();
         return await show({ machine, id: info.id });
       } catch (err) {

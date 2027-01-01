@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,23 +36,26 @@ import { TextInput, visibleInputLines } from './ui/TextInput.js';
 import { termKey, terminalName, useTerminals, type MouseEvent, type Term, type TerminalInfo } from './terminal/useTerminals.js';
 import { isMouseInput } from './terminal/mouse.js';
 import { ACTIVITY_MARK, WAITING_MARK, activityOf, cleanText, commandText, describeActivity } from '@diptych/client/terminal/activity.js';
+import { agentsOf, workspacesOf, type Workspace } from '@diptych/client/terminal/workspaces.js';
 import { useFiles } from './files/useFiles.js';
 import { cut, cutStart, formatSize, numberedLines, safeText } from './files/text.js';
 import { parentPath, relativePath } from '@diptych/client/files/tree.js';
 import { CHANGE_MARK, CHANGE_WORD, lineDigits, splitRows, unifiedRows, type Change } from '@diptych/client/files/git.js';
 import { sideBySideLines, unifiedLines } from './files/diff.js';
 
-type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'attachments' | 'accounts' | 'confirm' | 'login' | 'terminal' | 'files';
+type Mode = 'input' | 'sidebar' | 'picker' | 'prompt' | 'help' | 'extensions' | 'library' | 'attachments' | 'accounts' | 'confirm' | 'login' | 'terminal' | 'files' | 'folder';
 type Tone = 'info' | 'ok' | 'error';
 type PickerItem = { kind: 'header'; label: string; hint?: string } | { kind: 'model'; model: ModelInfo };
 type SideItem = {
   key: string;
-  kind: 'new-chat' | 'chat' | 'new-terminal' | 'terminal';
+  kind: 'new-chat' | 'chat' | 'workspace' | 'terminal' | 'new-workspace' | 'agent';
   label: string;
   id?: string;
   term?: Term;
   /** For terminals: the machine they run on; undefined for this computer. */
   machine?: string;
+  /** The workspace of a terminal, or the one the row is. */
+  workspace?: Workspace<Term>;
 };
 
 /** The command that sets an extension up, or what it needs. */
@@ -116,6 +120,17 @@ function folderPath(machine: string | undefined, where?: string): string {
   if (machine) return rest || '.';
   if (!where) return process.cwd();
   return home ? nodePath.join(os.homedir(), rest ?? '') : nodePath.resolve(process.cwd(), where);
+}
+
+/**
+ * Where a new terminal starts for a folder as typed: nowhere in particular
+ * without one; on a machine, absolute or from its home folder; here, a full path.
+ */
+function terminalFolder(machine: string | undefined, where: string | undefined): string | undefined {
+  const w = where?.trim();
+  if (!w) return undefined;
+  if (machine) return w === '~' ? undefined : w.startsWith('~/') ? w.slice(2) : w;
+  return folderPath(undefined, w);
 }
 
 
@@ -245,6 +260,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // The selected line in the list, by key, so it stays put when the list changes.
   const [sideKey, setSideKey] = useState('');
   const [closing, setClosing] = useState<Term | null>(null);
+  /** Workspaces folded in the list, by their row's key. */
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  /** Asking for the folder of a new workspace, on a machine or here. */
+  const [folderPrompt, setFolderPrompt] = useState<{ machine?: string; value: string } | null>(null);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [attachmentIndex, setAttachmentIndex] = useState(0);
@@ -786,8 +805,8 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   }, [files.close, showChat, terms.hide]);
 
   const newTerminal = useCallback(
-    (machine?: string) => {
-      void terms.create(machine).then((ok) => {
+    (machine?: string, cwd?: string) => {
+      void terms.create(machine, cwd).then((ok) => {
         if (!ok) return;
         files.close();
         setMode('terminal');
@@ -795,6 +814,44 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     },
     [files.close, terms.create],
   );
+
+  /** A new terminal in a folder as typed; here, the folder must be there. Whether it was asked for. */
+  const newTerminalIn = (machine: string | undefined, where: string | undefined): boolean => {
+    const cwd = terminalFolder(machine, where);
+    if (!machine && cwd) {
+      let folder = false;
+      try {
+        folder = fs.statSync(cwd).isDirectory();
+      } catch {
+        // not there
+      }
+      if (!folder) {
+        flash(`There is no folder at ${cwd}.`, 'error');
+        return false;
+      }
+    }
+    newTerminal(machine, cwd);
+    return true;
+  };
+
+  /** Asks for the folder of a new workspace; the list stays where it was. */
+  const askFolder = (machine?: string) => {
+    terms.hide();
+    files.close();
+    setFolderPrompt({ machine, value: '' });
+    setMode('folder');
+  };
+  const submitFolder = () => {
+    const p = folderPrompt;
+    if (!p) return;
+    setFolderPrompt(null);
+    setMode('sidebar');
+    // A folder that is not there: ask again, with what was typed.
+    if (!newTerminalIn(p.machine, p.value)) {
+      setFolderPrompt(p);
+      setMode('folder');
+    }
+  };
 
   /**
    * Shows the files of a folder on a machine, or on this computer when `machine`
@@ -922,7 +979,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
           if (!current.messages.length) return flash('This chat is already empty.');
           return setMode('confirm');
         case 'terminal':
-          return newTerminal(cmd.machine);
+          return void newTerminalIn(cmd.machine, cmd.folder);
         case 'files':
         case 'changes': {
           // A machine's name first, or 'local' for this computer, then the path.
@@ -999,25 +1056,50 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const start = Math.max(0, lines.length - chatInnerH - effScroll);
   const visible = lines.slice(start, start + chatInnerH);
 
-  // Terminals first (there are few): this computer's, then each machine's. Then chats.
+  // Terminals first (there are few): this computer's, then each machine's, gathered in workspaces by
+  // the folder they started in. Then the programs that report how they are doing, the ones that need
+  // the user first. Then chats.
+  const termTree = useMemo(
+    () => terms.groups.map((g) => ({ group: g, workspaces: workspacesOf(g.terminals, g.machine ? undefined : os.homedir()) })),
+    [terms.groups],
+  );
+  const agents = useMemo(() => agentsOf(termTree.flatMap((x) => x.workspaces)), [termTree]);
+  const shownKey = terms.shown ? termKey(terms.shown) : undefined;
   const sideItems = useMemo<SideItem[]>(() => {
     const out: SideItem[] = [];
     if (terms.available) {
-      for (const g of terms.groups) {
+      const wsOf = new Map<string, Workspace<Term>>();
+      for (const { group: g, workspaces } of termTree) {
         const m = g.machine;
-        out.push({ key: `__newterm:${m ?? ''}`, kind: 'new-terminal', label: '+ New terminal', machine: m });
-        const names = g.terminals.map(terminalName);
-        g.terminals.forEach((t, i) => {
-          const name = names[i]!;
-          const label = names.filter((n) => n === name).length > 1 ? `${name} #${t.id}` : name;
-          out.push({ key: `t:${termKey(t)}`, kind: 'terminal', id: t.id, term: t, label, machine: m });
-        });
+        for (const w of workspaces) {
+          const key = `w:${m ?? ''}:${w.key}`;
+          out.push({ key, kind: 'workspace', label: w.name, machine: m, workspace: w });
+          for (const t of w.terminals) wsOf.set(termKey(t), w);
+          // The workspace of the terminal on screen stays open.
+          if (folded.has(key) && !w.terminals.some((t) => termKey(t) === shownKey)) continue;
+          const names = w.terminals.map(terminalName);
+          w.terminals.forEach((t, i) => {
+            const name = names[i]!;
+            const label = names.filter((n) => n === name).length > 1 ? `${name} #${t.id}` : name;
+            out.push({ key: `t:${termKey(t)}`, kind: 'terminal', id: t.id, term: t, label, machine: m, workspace: w });
+          });
+        }
+        out.push({ key: `__newws:${m ?? ''}`, kind: 'new-workspace', label: '+ New workspace', machine: m });
       }
+      // Each agent with its workspace; two of the same name there are told apart by their id.
+      const named = agents.map((a) => ({ name: terminalName(a.terminal), where: a.terminal.machine ? `${a.workspaceName} on ${a.terminal.machine}` : a.workspaceName }));
+      agents.forEach((a, i) => {
+        const t = a.terminal;
+        const { name, where } = named[i]!;
+        const same = named.filter((n) => n.name === name && n.where === where).length > 1;
+        const label = `${same ? `${name} #${t.id}` : name} · ${where}`;
+        out.push({ key: `a:${termKey(t)}`, kind: 'agent', id: t.id, term: t, label, machine: t.machine, workspace: wsOf.get(termKey(t)) });
+      });
     }
     out.push({ key: '__new', kind: 'new-chat', label: '+ New chat' });
     for (const c of chats) out.push({ key: c.id, kind: 'chat', id: c.id, label: c.title });
     return out;
-  }, [chats, terms.available, terms.groups]);
+  }, [chats, terms.available, termTree, agents, folded, shownKey]);
   const currentKey = terms.shown ? `t:${termKey(terms.shown)}` : filesView ? '' : current.id;
   const sidebarIndex = Math.max(0, sideItems.findIndex((it) => it.key === sideKey));
   const selectedItem = sideItems[sidebarIndex];
@@ -1025,16 +1107,32 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   // With machines, each has a section of its own, and this computer's is named too.
   const withMachines = terms.groups.length > 1;
   const sideLines: { key: string; text: string; item?: number }[] = [];
+  let lastGroup: string | undefined;
   sideItems.forEach((it, i) => {
-    if (it.kind === 'new-terminal') {
-      if (i > 0) sideLines.push({ key: `h:gap:${it.key}`, text: ' ' });
-      const g = terms.groups.find((x) => x.machine === it.machine);
-      const note =
-        g?.state === 'unreachable' ? chalk.red(' · not reachable') : g?.state === 'connecting' && it.machine ? chalk.gray(' · connecting…') : '';
-      sideLines.push({ key: `h:${it.key}`, text: chalk.bold(withMachines ? (it.machine ?? 'This computer') : 'Terminals') + note });
+    const gap = (key: string) => i > 0 && sideLines.push({ key: `h:gap:${key}`, text: ' ' });
+    if (it.kind === 'workspace' || it.kind === 'terminal' || it.kind === 'new-workspace') {
+      // Each machine's workspaces under its name; without machines, under one title.
+      if (lastGroup !== (it.machine ?? '')) {
+        lastGroup = it.machine ?? '';
+        gap(it.key);
+        const g = terms.groups.find((x) => x.machine === it.machine);
+        const note =
+          g?.state === 'unreachable' ? chalk.red(' · not reachable') : g?.state === 'connecting' && it.machine ? chalk.gray(' · connecting…') : '';
+        sideLines.push({ key: `h:${it.key}`, text: chalk.bold(withMachines ? (it.machine ?? 'This computer') : 'Workspaces') + note });
+      }
+    }
+    if (it.kind === 'agent' && sideItems[i - 1]?.kind !== 'agent') {
+      gap('agents');
+      sideLines.push({ key: 'h:agents', text: chalk.bold('Agents') });
     }
     if (it.kind === 'new-chat') {
-      if (i > 0) sideLines.push({ key: 'h:gap', text: ' ' });
+      // No program reports how it is doing yet: say what would show up there.
+      if (terms.available && !agents.length) {
+        gap('agents');
+        sideLines.push({ key: 'h:agents', text: chalk.bold('Agents') });
+        sideLines.push({ key: 'h:agents-none', text: chalk.gray('None reporting yet') });
+      }
+      gap('chats');
       sideLines.push({ key: 'h:c', text: chalk.bold('Chats') });
     }
     sideLines.push({ key: it.key, text: it.label, item: i });
@@ -1044,7 +1142,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
   const sideFrom = Math.max(0, Math.min(sideSel - sideListH + 1, sideLines.length - sideListH));
   const focusList = () => {
     // Over files, the place in the list is their machine's.
-    const near = filesView ? `__newterm:${files.view?.machine ?? ''}` : currentKey;
+    const near = filesView ? `__newws:${files.view?.machine ?? ''}` : currentKey;
     setSideKey(sideItems.some((it) => it.key === near) ? near : '__new');
     setMode('sidebar');
     terms.refresh();
@@ -1061,13 +1159,22 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     terms.hide();
     setMode('input');
   };
+  /** Folds a workspace in the list, or opens it. */
+  const toggleFold = (key: string, fold?: boolean) =>
+    setFolded((cur) => {
+      const next = new Set(cur);
+      if (fold ?? !cur.has(key)) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   /** Opens what a list item stands for, as enter or a click does. */
   const activateItem = (it: SideItem) => {
     if (it.kind === 'new-chat') startNewChat();
     else if (it.kind === 'chat') {
       openChat(it.id!);
       setMode('input');
-    } else if (it.kind === 'new-terminal') newTerminal(it.machine);
+    } else if (it.kind === 'workspace') toggleFold(it.key);
+    else if (it.kind === 'new-workspace') askFolder(it.machine);
     else
       void terms.show({ machine: it.machine, id: it.id! }).then((ok) => {
         if (!ok) return;
@@ -1118,6 +1225,13 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       if (key.escape) {
         setKeyPrompt(null);
         setMode('input');
+      }
+      return;
+    }
+    if (mode === 'folder') {
+      if (key.escape) {
+        setFolderPrompt(null);
+        setMode(sidebarW > 0 ? 'sidebar' : 'input');
       }
       return;
     }
@@ -1292,13 +1406,19 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       if (key.upArrow) setSideKey(sideItems[Math.max(0, sidebarIndex - 1)]?.key ?? '');
       else if (key.downArrow) setSideKey(sideItems[Math.min(sideItems.length - 1, sidebarIndex + 1)]?.key ?? '');
       else if (key.return && it) activateItem(it);
+      else if (key.rightArrow && it?.kind === 'workspace') toggleFold(it.key, false);
+      else if (key.leftArrow && it?.kind === 'workspace') toggleFold(it.key, true);
+      else if (key.leftArrow && it?.kind === 'terminal' && it.workspace) setSideKey(`w:${it.machine ?? ''}:${it.workspace.key}`);
+      else if (inp === 'n' && (it?.workspace || it?.kind === 'new-workspace')) newTerminal(it.machine, it.workspace?.folder);
       else if (inp === 'f' && it) {
-        // The files of the terminal's folder, or of its machine's home folder.
-        if (it.term) openFiles(it.machine, it.term.cwd);
+        // The files of the terminal's or the workspace's folder, or of its machine's home folder.
+        const folder = it.term?.cwd ?? it.workspace?.folder;
+        if (folder) openFiles(it.machine, folder);
         else openFiles(it.machine);
       } else if (inp === 'd' && it) {
-        // What changed in the git repository of the terminal's folder.
-        if (it.term) openChanges(it.machine, it.term.cwd);
+        // What changed in the git repository of that folder.
+        const folder = it.term?.cwd ?? it.workspace?.folder;
+        if (folder) openChanges(it.machine, folder);
         else openChanges(it.machine);
       } else if ((inp === 'x' || key.delete) && it?.term) {
         setClosing(it.term);
@@ -1355,8 +1475,10 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       ['ctrl+r', 'show/hide the thinking'],
       ['tab', 'go to the list of chats and terminals'],
       ['ctrl+]', 'leave a terminal'],
+      ['n', 'another terminal in the folder of the workspace or terminal selected in the list'],
+      ['→ ←', 'open or fold the workspace selected in the list'],
       ['x', 'close the terminal selected in the list'],
-      ['f', 'browse the files of the terminal selected in the list'],
+      ['f', 'browse the files of the terminal or workspace selected in the list'],
       ['↑↓ → ← enter', 'move and open folders in the file view'],
       ['shift+↑↓ pgup pgdn', 'scroll the file shown'],
       ['backspace', 'go up a folder in the file view'],
@@ -1497,6 +1619,27 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
     );
   } else if (mode === 'extensions') panel = <Text>{extensionLines().join('\n')}</Text>;
   else if (mode === 'picker') panel = <Text>{pickerLines().join('\n')}</Text>;
+  else if (mode === 'folder' && folderPrompt) {
+    const here = folderPrompt.machine ? 'its home folder' : process.cwd();
+    panel = (
+      <Box flexDirection="column">
+        <Text bold>{`New workspace${folderPrompt.machine ? ` on ${folderPrompt.machine}` : ''}`}</Text>
+        <Text color="gray">{wrapLines(`Type the folder to open a terminal in and press Enter; leave it empty for ${here}. Esc cancels.`, innerW).join('\n')}</Text>
+        <Text> </Text>
+        <Box borderStyle="round" borderColor="cyan" paddingX={1} width={Math.min(innerW, 70)}>
+          <TextInput
+            value={folderPrompt.value}
+            onChange={(v) => setFolderPrompt({ ...folderPrompt, value: v })}
+            onSubmit={submitFolder}
+            focus
+            width={Math.min(innerW, 70) - 4}
+            maxLines={1}
+            placeholder={folderPrompt.machine ? '~/code/web' : here}
+          />
+        </Box>
+      </Box>
+    );
+  }
   else if (mode === 'prompt' && keyPrompt) {
     const ext = keyPrompt.ext;
     const where = ext.auth.type === 'apiKey' && ext.auth.keyUrl ? ` Get one at ${ext.auth.keyUrl}` : '';
@@ -1567,7 +1710,13 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
       : mode === 'files'
         ? '↑↓ select · → ← open, close · shift+↑↓ pgup pgdn scroll · backspace up · d changes · r reload · esc back'
       : mode === 'sidebar'
-        ? `↑↓ select · enter open · f files · d changes${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
+        ? selectedItem?.kind === 'workspace'
+          ? '↑↓ select · enter → ← fold · n new terminal here · f files · d changes · tab back'
+          : selectedItem?.kind === 'new-workspace'
+            ? `↑↓ select · enter choose a folder · n new terminal in ${selectedItem.machine ? 'its home folder' : 'this folder'} · f files · tab back`
+            : `↑↓ select · enter open${selectedItem?.kind === 'terminal' ? ' · n new terminal' : ''} · f files · d changes${selectedItem?.term ? ' · x close' : ''}${termView ? ' · pgup history' : ''} · tab back`
+      : mode === 'folder'
+        ? 'enter open · esc cancel'
         : streaming && !termView
           ? 'esc stop · ctrl+r thinking'
           : 'ctrl+p model · ctrl+n new · tab list · /help';
@@ -1787,19 +1936,52 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
                 );
               }
               const it = sideItems[l.item]!;
+              const selected = mode === 'sidebar' && l.item === sidebarIndex;
+              const rowW = sidebarW - 4;
+              if (it.kind === 'workspace' && it.workspace) {
+                // ▾ open, ▸ folded; on the right the most pressing state and how many terminals.
+                const w = it.workspace;
+                const open = sideItems[l.item + 1]?.kind === 'terminal' && sideItems[l.item + 1]?.workspace === w;
+                const right = `${w.state && w.state !== 'idle' ? `${ACTIVITY_MARK[w.state]} ` : ''}${w.terminals.length}`;
+                const name = truncate(w.name, Math.max(4, rowW - 3 - stringWidth(right)));
+                const text = `${open ? '▾' : '▸'} ${padTo(name, rowW - 3 - stringWidth(right))} ${right}`;
+                if (selected) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
+                const stateColor = w.state === 'blocked' ? 'yellow' : w.state === 'error' ? 'red' : w.state === 'done' ? 'green' : w.state === 'working' ? 'cyan' : 'gray';
+                return (
+                  <Text key={l.key} wrap="truncate" color={w.terminals.some((t) => `t:${termKey(t)}` === currentKey) ? 'white' : stateColor === 'gray' ? 'white' : stateColor}>
+                    {text}
+                  </Text>
+                );
+              }
               const isCurrent = it.key === currentKey;
               const waiting = it.term?.waiting === true;
               const ended = it.term?.status === 'exited' && !waiting;
-              const label = truncate(ended ? `${it.label} (ended)` : it.label, sidebarW - 7);
+              // A workspace's terminals sit under it.
+              const indent = it.kind === 'terminal' ? '  ' : '';
+              const label = truncate(ended ? `${it.label} (ended)` : it.label, rowW - 2 - indent.length);
               // What the terminal's programs report: ◌ working, ! waiting for you, ✓ done, ✗ failed.
               const act = it.term ? activityOf(it.term) : undefined;
               // ◌ also marks chats with a reply being written in the background.
               // ↻ marks a terminal that came back after a restart and waits to run again.
-              const mark = isCurrent ? '●' : it.kind === 'chat' && busyChats.has(it.id!) ? '◌' : waiting ? WAITING_MARK : act ? ACTIVITY_MARK[act.state] : ' ';
-              const text = `${mark} ${label}`;
-              if (mode === 'sidebar' && l.item === sidebarIndex) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
+              // The list of agents always says how each is doing.
+              const mark =
+                it.kind === 'agent' && act
+                  ? ACTIVITY_MARK[act.state]
+                  : isCurrent
+                    ? '●'
+                    : it.kind === 'chat' && busyChats.has(it.id!)
+                      ? '◌'
+                      : waiting
+                        ? WAITING_MARK
+                        : act
+                          ? ACTIVITY_MARK[act.state]
+                          : it.kind === 'new-workspace' || it.kind === 'new-chat'
+                            ? ''
+                            : ' ';
+              const text = mark ? `${indent}${mark} ${label}` : label;
+              if (selected) return <Text key={l.key} inverse wrap="truncate">{text}</Text>;
               const color =
-                it.kind === 'new-chat' || it.kind === 'new-terminal' || waiting
+                it.kind === 'new-chat' || it.kind === 'new-workspace' || waiting
                   ? 'cyan'
                   : act?.state === 'blocked'
                     ? 'yellow'
@@ -1807,7 +1989,7 @@ export function App({ link, initial, onQuit }: { link: ServiceLink; initial: Ser
                       ? 'red'
                       : act?.state === 'done'
                         ? 'green'
-                        : isCurrent
+                        : isCurrent || (it.kind === 'agent' && act?.state === 'working')
                           ? 'white'
                           : 'gray';
               return (

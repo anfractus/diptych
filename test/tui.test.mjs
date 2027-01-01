@@ -56,7 +56,10 @@ test('Commands are parsed', () => {
   assert.deepEqual(parseCommand('/terminal VPS'), { kind: 'terminal', machine: 'vps' });
   assert.deepEqual(parseCommand('/terminal local'), { kind: 'terminal' });
   assert.equal(parseCommand('/terminal -oProxyCommand=x').kind, 'error');
-  assert.equal(parseCommand('/terminal vps extra').kind, 'error');
+  assert.deepEqual(parseCommand('/terminal vps ~/code/web'), { kind: 'terminal', machine: 'vps', folder: '~/code/web' });
+  assert.deepEqual(parseCommand('/terminal local C:\\code\\my app'), { kind: 'terminal', folder: 'C:\\code\\my app' });
+  assert.deepEqual(parseCommand('/terminal ~/code/web'), { kind: 'terminal', folder: '~/code/web' });
+  assert.deepEqual(parseCommand('/terminal ./web'), { kind: 'terminal', folder: './web' });
   assert.equal(parseCommand('hello'), undefined);
   assert.equal(parseCommand('/unknown').kind, 'error');
 });

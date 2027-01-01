@@ -19,7 +19,7 @@ export type Command =
   | { kind: 'currency'; value?: { code: string; rate: number } | null }
   | { kind: 'delete' }
   /** `machine` is undefined for this computer. */
-  | { kind: 'terminal'; machine?: string }
+  | { kind: 'terminal'; machine?: string; folder?: string }
   /** `args`: an optional machine name, then an optional path; the app tells which is which. */
   | { kind: 'files'; args: string }
   /** The same, for the changes in the git repository the folder is in. */
@@ -48,7 +48,7 @@ export const COMMAND_HELP: [string, string][] = [
   ['/system <text>', 'set a system prompt (leave empty to clear)'],
   ['/currency <code> <rate>', 'also show costs in your currency, e.g. /currency EUR 0.92'],
   ['/delete', 'delete this chat'],
-  ['/terminal [machine]', 'open a new terminal, here or on one of your machines'],
+  ['/terminal [machine] [folder]', 'open a new terminal, here or on one of your machines'],
   ['/files [machine] [path]', 'browse files, here or on one of your machines'],
   ['/diff [machine] [path]', 'see what changed since the last git commit'],
   ['/help', 'show this screen'],
@@ -137,10 +137,17 @@ export function parseCommand(raw: string): Command | undefined {
       return { kind: 'delete' };
     case 'terminal':
     case 'term':
-      // 'local' is this computer; diptych-core keeps that name for it.
-      if (!arg || arg === 'local') return { kind: 'terminal' };
-      if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(arg) && rest.length === 1) return { kind: 'terminal', machine: arg };
-      return { kind: 'error', message: 'Usage: /terminal  or  /terminal <machine>' };
+    {
+      // A machine's name first, or 'local' for this computer (diptych-core keeps that name for it), then a folder.
+      // A word that reads like an option is neither: machine names go to ssh.
+      const more = tail.slice(rest[0]?.length ?? 0).trim();
+      const folder = more ? { folder: more } : {};
+      if (!arg) return { kind: 'terminal' };
+      if (arg === 'local') return { kind: 'terminal', ...folder };
+      if (/^[a-z0-9][a-z0-9-]{0,31}$/.test(arg)) return { kind: 'terminal', machine: arg, ...folder };
+      if (arg.startsWith('-')) return { kind: 'error', message: 'Usage: /terminal [machine] [folder]' };
+      return { kind: 'terminal', folder: tail.trim() };
+    }
     case 'files':
     case 'file':
       return { kind: 'files', args: tail };
