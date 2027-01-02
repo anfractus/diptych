@@ -10,7 +10,9 @@ import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { HOME_WORKSPACE, agentsByState, agentsOf, workspacesOf, type Agent, type Workspace } from '@diptych/client/terminal/workspaces.js';
 import type { FilesKind, SpaceBranch, TermGroup } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, FolderIcon, GroupIcon, HomeIcon, NewFolderIcon, PencilIcon, PlusIcon, TrashIcon } from './icons.js';
+import { branchKey, branchesNow, onBranches, readBranches } from './branches.js';
+import { terminalName } from '@diptych/client/terminal/names.js';
+import { ChangesIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, FolderIcon, GroupIcon, HomeIcon, NewFolderIcon, PencilIcon, PlusIcon, TerminalIcon, TrashIcon } from './icons.js';
 import { useAgentsLook, useSpaceFolders } from './spaceFolders.js';
 
 /** A terminal's state as a colored dot, like a project's color. */
@@ -68,7 +70,7 @@ function hueOf(text: string): number {
  * The mark of the program that reports: its own when the app has it, or else the
  * first letter of its name on a tile, in a color that name always gets.
  */
-function AgentMark({ name }: { name: string }) {
+export function AgentMark({ name }: { name: string }) {
   const letter = [...name.trim()][0]?.toLocaleUpperCase() ?? '?';
   const art = AGENT_ART.find(([word]) => word.test(name))?.[1];
   if (art) {
@@ -89,13 +91,11 @@ type Tree = { group: TermGroup; workspaces: Workspace<Term>[] }[];
 
 /** Git is asked about the spaces' branches again this often while the list is on screen. */
 const BRANCH_MS = 30_000;
-/** Branches already read, so a list shown again has them at once. */
-const branchCache = new Map<string, SpaceBranch>();
-const branchKey = (machine: string | undefined, folder: string) => `${machine ?? ''}\u0000${folder}`;
 
 /** The branch of each space's folder, asked when the spaces change, when the window comes back and now and then. */
 function useBranches(tree: Tree): ReadonlyMap<string, SpaceBranch> {
-  const [branches, setBranches] = useState<ReadonlyMap<string, SpaceBranch>>(() => new Map(branchCache));
+  const [branches, setBranches] = useState<ReadonlyMap<string, SpaceBranch>>(branchesNow);
+  useEffect(() => onBranches(() => setBranches(branchesNow())), []);
   // What to ask, as text: a new list with the same folders asks nothing.
   const wanted = useMemo(
     () =>
@@ -110,23 +110,13 @@ function useBranches(tree: Tree): ReadonlyMap<string, SpaceBranch> {
   useEffect(() => {
     const asks = JSON.parse(wanted) as [string, string[]][];
     if (asks.length === 0) return;
-    let live = true;
     const read = () => {
-      for (const [machine, folders] of asks) {
-        api.terminals.branches(machine || undefined, folders).then(
-          (list) => {
-            for (const b of list) branchCache.set(branchKey(machine || undefined, b.folder), b);
-            if (live) setBranches(new Map(branchCache));
-          },
-          () => undefined,
-        );
-      }
+      for (const [machine, folders] of asks) readBranches(machine || undefined, folders);
     };
     read();
     const timer = setInterval(read, BRANCH_MS);
     window.addEventListener('focus', read);
     return () => {
-      live = false;
       clearInterval(timer);
       window.removeEventListener('focus', read);
     };
@@ -134,8 +124,8 @@ function useBranches(tree: Tree): ReadonlyMap<string, SpaceBranch> {
   return branches;
 }
 
-/** A folder as the second line of a space says it: from the home folder when it is in it. */
-function folderText(folder: string, home: string | undefined): string {
+/** A folder as a space or a pane says it: from the home folder when it is in it. */
+export function folderText(folder: string, home: string | undefined): string {
   if (home) {
     const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
     const f = norm(folder);
@@ -230,11 +220,36 @@ function NewWorkspace({ machine, onDone, onNewTerm, onPickFolder }: { machine: s
   );
 }
 
+/**
+ * A terminal's mark, for its tab and its pane: the mark of the program that reports
+ * how it is doing, or else a terminal's.
+ */
+export function TermMark({ t }: { t: Term }) {
+  const reporting = t.program_status ?? [];
+  if (reporting.length === 0) return <TerminalIcon size={14} className="term-mark" />;
+  const app = cleanText(activityOf(t)?.app ?? reporting.find((r) => r.app)?.app ?? '');
+  return <AgentMark name={app || cleanText(terminalName(t))} />;
+}
+
+/** Where a terminal stands, after its name in a tab or a pane's header: nothing while it is only idle. */
+export function TermState({ t }: { t: Term }) {
+  if (t.waiting) {
+    return (
+      <span className="mark waiting" title="Waiting to run again">
+        {WAITING_MARK}
+      </span>
+    );
+  }
+  if (t.status === 'exited') return <span className="dot ended" title="Ended" />;
+  const a = activityOf(t);
+  return a && a.state !== 'idle' ? <AgentState s={a} /> : null;
+}
+
 /** What an agent group is called, by the state of its agents. */
 const STATE_LABEL: Record<ProgramState, string> = { blocked: 'Needs you', error: 'Failed', done: 'Done', working: 'Working', idle: 'Idle' };
 
 /** Where an agent stands, at the end of its row. */
-function AgentState({ s }: { s: ProgramStatus }) {
+export function AgentState({ s }: { s: ProgramStatus }) {
   if (s.state === 'working') return <span className="agent-spin" aria-hidden="true" />;
   if (s.state === 'blocked') return <span className="agent-pill needs" title="Needs you">!</span>;
   if (s.state === 'error') return <span className="agent-pill failed" title="Failed">!</span>;

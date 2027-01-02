@@ -1,9 +1,10 @@
 // The terminals of a space on screen, in panes: the room split side by side
 // or one above the other, as often as wanted, with one terminal in each pane,
 // drawn by xterm.js. Programs run in diptych-core; this shows their screens,
-// sends key presses and follows each pane's size. The tabs above are the
-// space's terminals: a click shows one in the pane with the keys, or gives
-// the keys to the pane already showing it.
+// sends key presses and follows each pane's size. Each pane says at its top what
+// it shows, where, and how it is doing. The tabs above are the space's terminals:
+// a click shows one in the pane with the keys, or gives the keys to the pane
+// already showing it.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -15,8 +16,9 @@ import { terminalName } from '@diptych/client/terminal/names.js';
 import { geometry, leaves, neighbor, resizeSplit, type Direction, type PaneGeometry, type PaneLayout, type PaneRect, type SplitWay } from '@diptych/client/terminal/panes.js';
 import { HISTORY_LINES, type FilesKind } from '../shared/api.js';
 import { api } from './api.js';
-import { ChangesIcon, CloseIcon, FolderIcon, PlusIcon, SplitDownIcon, SplitRightIcon, TerminalIcon } from './icons.js';
-import { TermDot, termKey } from './TerminalList.js';
+import { useBranch } from './branches.js';
+import { ChangesIcon, CheckIcon, ChevronDownIcon, CloseIcon, FolderIcon, PlusIcon, SplitDownIcon, SplitRightIcon, TerminalIcon } from './icons.js';
+import { TermMark, TermState, folderText, termKey } from './TerminalList.js';
 import type { Theme } from './theme.js';
 import { Bar } from './titlebar.js';
 
@@ -34,6 +36,8 @@ interface Props {
   /** The terminals of the space, as tabs above the panes, and the space's name. */
   tabs: Term[];
   space: string | undefined;
+  /** The home folder of the machine the space is on, when it is known: folders are said from it. */
+  home: string | undefined;
   /** A tab was clicked. */
   onOpenTerm: (ref: TermRef) => void;
   onFocusPane: (paneId: string) => void;
@@ -111,6 +115,17 @@ const MIN_PANE_PX = 120;
 
 const sameRef = (a: TermRef, b: TermRef) => a.id === b.id && a.machine === b.machine;
 
+/** How a pane's terminal is doing, in words: empty while it runs and reports nothing. */
+function statusText(state: State, exitCode: number | null, t: Term | undefined): string {
+  if (state === 'connecting') return 'Connecting…';
+  if (state === 'ended') return exitCode === null ? 'Ended' : `Ended with exit code ${exitCode}`;
+  if (state === 'lost') return 'Connection lost';
+  if (state === 'closed') return 'Closed';
+  if (state === 'waiting') return 'Waiting to run again';
+  const activity = t ? activityOf(t) : undefined;
+  return activity ? cleanText(describeActivity(activity)) : '';
+}
+
 // Each showing of a terminal has a number of its own, in every pane. Numbers
 // start from the clock, so they differ from any a page loaded earlier used.
 let lastSeq = Date.now();
@@ -164,8 +179,9 @@ interface PaneProps {
   termRef: TermRef;
   info: Term | undefined;
   focused: boolean;
-  /** More than one pane: each says what it shows, and can be closed. */
+  /** More than one pane: each can be closed, and the ones without the keys step back. */
   many: boolean;
+  home: string | undefined;
   style: CSSProperties;
   theme: Theme;
   onFocus: (id: string) => void;
@@ -176,7 +192,7 @@ interface PaneProps {
 }
 
 /** One pane: one terminal on screen, with its own xterm for as long as the pane is there. */
-function TermPane({ id, termRef, info, focused, many, style, theme, onFocus, onStatus, onClose, onMenu, onNotice }: PaneProps) {
+function TermPane({ id, termRef, info, focused, many, home, style, theme, onFocus, onStatus, onClose, onMenu, onNotice }: PaneProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const termRefCurrent = useRef(termRef);
   termRefCurrent.current = termRef;
@@ -372,6 +388,9 @@ function TermPane({ id, termRef, info, focused, many, style, theme, onFocus, onS
 
   const t = info;
   const name = t ? cleanText(terminalName(t)) : `Terminal ${termRef.id}`;
+  const branch = useBranch(termRef.machine, t?.cwd);
+  const where = t?.cwd ? cleanText(folderText(t.cwd, home)) : '';
+  const status = statusText(state, exitCode, t);
   return (
     <section
       className={`term-pane${focused ? ' focused' : ''}${many ? ' many' : ''}`}
@@ -385,24 +404,35 @@ function TermPane({ id, termRef, info, focused, many, style, theme, onFocus, onS
         onMenu(id, e.clientX, e.clientY);
       }}
     >
-      {many ? (
-        <div className="tp-head">
-          {t ? <TermDot t={t} /> : null}
-          <span className="tp-name">{name}</span>
-          <button
-            type="button"
-            className="tp-close"
-            onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => onClose(id)}
-            title={`Close pane (${keyName('W')}); the terminal keeps running`}
-            aria-label="Close pane"
-          >
-            <CloseIcon size={12} />
-          </button>
-        </div>
-      ) : null}
       <div className="term-card">
-        <div className="term-box" ref={boxRef} data-state={state} />
+        <div className="tp-head">
+          {t ? <TermMark t={t} /> : <TerminalIcon size={14} className="term-mark" />}
+          <span className="tp-name">{name}</span>
+          {where ? (
+            <span className="tp-where" title={cleanText(t?.cwd ?? '')}>
+              {where}
+              {branch?.branch ? <span className="tp-branch">{` · ${cleanText(branch.branch)}`}</span> : null}
+            </span>
+          ) : null}
+          <span className="tp-fill" />
+          {status ? <span className={`tp-status status state-${state}`}>{status}</span> : null}
+          {t ? <TermState t={t} /> : null}
+          {many ? (
+            <button
+              type="button"
+              className="tp-close"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => onClose(id)}
+              title={`Close pane (${keyName('W')}); the terminal keeps running`}
+              aria-label="Close pane"
+            >
+              <CloseIcon size={12} />
+            </button>
+          ) : null}
+        </div>
+        <div className="term-body">
+          <div className="term-box" ref={boxRef} data-state={state} />
+        </div>
       </div>
       {state === 'waiting' && t ? (
         <div className="waiting">
@@ -435,7 +465,7 @@ function TermPane({ id, termRef, info, focused, many, style, theme, onFocus, onS
   );
 }
 
-export function TerminalView({ layout, infoOf, tabs, space, onOpenTerm, onFocusPane, onNewTab, onSplit, onClosePane, onResizeSplit, onNotice, onClosed, onOpenFiles, theme }: Props) {
+export function TerminalView({ layout, infoOf, tabs, space, home, onOpenTerm, onFocusPane, onNewTab, onSplit, onClosePane, onResizeSplit, onNotice, onClosed, onOpenFiles, theme }: Props) {
   const panes = leaves(layout.root);
   const focus = panes.find((p) => p.id === layout.focus) ?? panes[0]!;
   const termRef = focus.ref;
@@ -446,13 +476,16 @@ export function TerminalView({ layout, infoOf, tabs, space, onOpenTerm, onFocusP
   const geo = useMemo(() => geometry(root), [root]);
   const areaRef = useRef<HTMLDivElement>(null);
   const [statuses, setStatuses] = useState<Record<string, PaneStatus>>({});
-  const [confirming, setConfirming] = useState(false);
+  /** The terminal asked about closing, from its tab. */
+  const [confirming, setConfirming] = useState<TermRef | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** The list of the space's terminals, open under its button: where its top right corner is. */
+  const [listing, setListing] = useState<{ top: number; right: number } | null>(null);
   const latest = useRef({ layout, many, onSplit, onClosePane, onFocusPane, onResizeSplit });
   latest.current = { layout, many, onSplit, onClosePane, onFocusPane, onResizeSplit };
 
   const focusKey = termKey(termRef);
-  useEffect(() => setConfirming(false), [focusKey]);
+  useEffect(() => setConfirming(null), [focusKey]);
 
   // The keys that split and close panes and move between them, wherever the terminal section has the keys.
   useEffect(() => {
@@ -478,25 +511,32 @@ export function TerminalView({ layout, infoOf, tabs, space, onOpenTerm, onFocusP
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // The pane menu closes on a click elsewhere, Esc, or leaving the window.
+  // The pane menu and the list of terminals close on a click elsewhere, Esc, or leaving the window.
   useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target instanceof Element && e.target.closest('.pane-menu'))) close();
+    if (!menu && !listing) return;
+    const close = () => {
+      setMenu(null);
+      setListing(null);
     };
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target instanceof Element && e.target.closest('.pane-menu, .term-tab-list'))) close();
+    };
+    // Before the terminal sees it, which keeps the keys it handles to itself: Esc closes the menu and goes no further.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
     };
     window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('blur', close);
     return () => {
       window.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('blur', close);
     };
-  }, [menu]);
+  }, [menu, listing]);
 
   /** Moves the line between the two sides of a split with the pointer. */
   const drag = (s: PaneGeometry['splits'][number]) => (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -536,81 +576,116 @@ export function TerminalView({ layout, infoOf, tabs, space, onOpenTerm, onFocusP
 
   const t = infoOf(termRef);
   const name = t ? cleanText(terminalName(t)) : `Terminal ${termRef.id}`;
-  const activity = t ? activityOf(t) : undefined;
-  const { state, exitCode } = statuses[focus.id] ?? { state: 'connecting' as State, exitCode: null };
-  const status =
-    state === 'connecting'
-      ? 'Connecting…'
-      : state === 'ended'
-        ? exitCode === null
-          ? 'Ended'
-          : `Ended with exit code ${exitCode}`
-        : state === 'lost'
-          ? 'Connection lost'
-          : state === 'closed'
-            ? 'Closed'
-            : state === 'waiting'
-              ? 'Waiting to run again'
-              : activity
-                ? cleanText(describeActivity(activity))
-                : '';
+  const refOf = (x: Term): TermRef => (x.machine ? { machine: x.machine, id: x.id } : { id: x.id });
 
-  const kill = async () => {
-    setConfirming(false);
+  const kill = async (ref: TermRef) => {
+    setConfirming(null);
     try {
-      await api.terminals.kill(termRef);
-      onClosed(termRef);
+      await api.terminals.kill(ref);
+      onClosed(ref);
     } catch (err) {
       onNotice((err as Error).message, 'error');
     }
   };
 
   const setStatus = (id: string, s: PaneStatus) => setStatuses((cur) => (cur[id]?.state === s.state && cur[id]?.exitCode === s.exitCode ? cur : { ...cur, [id]: s }));
-  const closeWarning = t?.waiting ? 'It will not run again.' : t?.status === 'running' && state !== 'ended' ? 'Its program will be ended.' : '';
+  const closing = confirming ? infoOf(confirming) : undefined;
+  const closingName = confirming ? (closing ? cleanText(terminalName(closing)) : `Terminal ${confirming.id}`) : '';
+  const closeWarning = closing?.waiting ? 'It will not run again.' : closing?.status === 'running' ? 'Its program will be ended.' : '';
   const onScreen = new Set(panes.map((p) => termKey(p.ref)));
   return (
     <main className="view terminal">
       <Bar>
         <div className="crumbs term-crumbs">
-          <TerminalIcon className="crumb-icon" />
-          <span className="crumb" title={t?.cwd ? cleanText(t.cwd) : undefined}>
-            {space ? cleanText(space) : (termRef.machine ?? 'This computer')}
-          </span>
-          <span className="slash">/</span>
-          <div className="term-tabs" role="tablist" aria-label="Terminals in this space">
+          <div className="term-tabs" role="tablist" aria-label={space ? `Terminals in ${cleanText(space)}` : 'Terminals'}>
             {tabs.map((tab) => {
-              const on = termKey(tab) === focusKey;
-              const shown = !on && onScreen.has(termKey(tab));
+              const key = termKey(tab);
+              const on = key === focusKey;
+              const shown = !on && onScreen.has(key);
               const tabName = cleanText(terminalName(tab));
               return (
-                <button
-                  key={termKey(tab)}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  className={`term-tab${on ? ' active' : ''}${shown ? ' shown' : ''}`}
-                  title={`${tab.cwd ? `${tabName} · ${cleanText(tab.cwd)}` : tabName}${shown ? ' · in another pane' : ''}`}
-                  onClick={() => (on ? undefined : onOpenTerm(tab.machine ? { machine: tab.machine, id: tab.id } : { id: tab.id }))}
-                >
-                  <TermDot t={tab} />
-                  {on ? <h1 className="term-tab-name">{tabName}</h1> : <span className="term-tab-name">{tabName}</span>}
-                </button>
+                <div key={key} className={`term-tab${on ? ' active' : ''}${shown ? ' shown' : ''}`} data-term={key}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    className="term-tab-main"
+                    title={`${tab.cwd ? `${tabName} · ${cleanText(tab.cwd)}` : tabName}${shown ? ' · in another pane' : ''}`}
+                    onClick={() => (on ? undefined : onOpenTerm(refOf(tab)))}
+                  >
+                    <TermMark t={tab} />
+                    {on ? <h1 className="term-tab-name">{tabName}</h1> : <span className="term-tab-name">{tabName}</span>}
+                    <TermState t={tab} />
+                  </button>
+                  <button type="button" className="term-tab-close" onClick={() => setConfirming(refOf(tab))} title="Close terminal" aria-label={`Close ${tabName}`}>
+                    <CloseIcon size={12} />
+                  </button>
+                </div>
               );
             })}
             {tabs.length === 0 ? (
-              <h1 className="term-tab active">
-                {activity ? <span className={`dot state-${activity.state}`} /> : null}
-                <span className="term-tab-name">{name}</span>
-              </h1>
+              <div className="term-tab active">
+                <span className="term-tab-main">
+                  {t ? <TermMark t={t} /> : <TerminalIcon size={14} className="term-mark" />}
+                  <h1 className="term-tab-name">{name}</h1>
+                </span>
+              </div>
             ) : null}
-            <button type="button" className="term-tab-new" onClick={onNewTab} title="New terminal in this space" aria-label="New terminal in this space">
-              <PlusIcon size={14} />
+          </div>
+          <button type="button" className="term-tab-new" onClick={onNewTab} title="New terminal in this space" aria-label="New terminal in this space">
+            <PlusIcon size={14} />
+          </button>
+          <div className="term-tab-list">
+            <button
+              type="button"
+              className="term-tab-more"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setListing(listing ? null : { top: r.bottom + 6, right: Math.max(4, window.innerWidth - r.right) });
+              }}
+              title="All terminals in this space"
+              aria-label="All terminals in this space"
+              aria-expanded={Boolean(listing)}
+            >
+              <ChevronDownIcon size={14} />
             </button>
+            {listing ? (
+              <div className="pane-menu tab-menu" role="menu" aria-label="Terminals in this space" style={listing}>
+                {(tabs.length ? tabs : t ? [t] : []).map((tab) => {
+                  const on = termKey(tab) === focusKey;
+                  return (
+                    <button
+                      key={termKey(tab)}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setListing(null);
+                        if (!on) onOpenTerm(refOf(tab));
+                      }}
+                    >
+                      <TermMark t={tab} />
+                      <span className="menu-text">{cleanText(terminalName(tab))}</span>
+                      <TermState t={tab} />
+                      {on ? <CheckIcon size={13} className="menu-end" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
         </div>
         <div className="bar-right">
-          {status ? <span className={`status state-${state}`}>{status}</span> : null}
-          {!confirming ? (
+          {confirming ? (
+            <span className="confirm">
+              Close “{closingName}”?{closeWarning ? ` ${closeWarning}` : ''}
+              <button type="button" className="danger" onClick={() => void kill(confirming)}>
+                Close
+              </button>
+              <button type="button" className="secondary" onClick={() => setConfirming(null)}>
+                Keep
+              </button>
+            </span>
+          ) : (
             <div className="split-btns">
               <button type="button" className="icon-btn" onClick={() => onSplit('right', focus.id)} title={`Split right (${keyName('D')})`} aria-label="Split right">
                 <SplitRightIcon size={15} />
@@ -618,32 +693,18 @@ export function TerminalView({ layout, infoOf, tabs, space, onOpenTerm, onFocusP
               <button type="button" className="icon-btn" onClick={() => onSplit('down', focus.id)} title={`Split down (${keyName('S')})`} aria-label="Split down">
                 <SplitDownIcon size={15} />
               </button>
+              {t?.cwd ? (
+                <>
+                  <span className="bar-sep" aria-hidden="true" />
+                  <button type="button" className="icon-btn" onClick={() => onOpenFiles('tree')} title="Files in its folder" aria-label="Files">
+                    <FolderIcon size={15} />
+                  </button>
+                  <button type="button" className="icon-btn" onClick={() => onOpenFiles('changes')} title="What changed in its folder since the last commit" aria-label="Changes">
+                    <ChangesIcon size={15} />
+                  </button>
+                </>
+              ) : null}
             </div>
-          ) : null}
-          {t?.cwd && !confirming ? (
-            <>
-              <button type="button" className="secondary" onClick={() => onOpenFiles('tree')} title="Files in its folder">
-                <FolderIcon size={15} /> Files
-              </button>
-              <button type="button" className="secondary" onClick={() => onOpenFiles('changes')} title="What changed in its folder since the last commit">
-                <ChangesIcon size={15} /> Changes
-              </button>
-            </>
-          ) : null}
-          {confirming ? (
-            <span className="confirm">
-              Close “{name}”?{closeWarning ? ` ${closeWarning}` : ''}
-              <button type="button" className="danger" onClick={() => void kill()}>
-                Close
-              </button>
-              <button type="button" className="secondary" onClick={() => setConfirming(false)}>
-                Keep
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="secondary" onClick={() => setConfirming(true)} disabled={state === 'closed'}>
-              Close terminal
-            </button>
           )}
         </div>
       </Bar>
@@ -657,6 +718,7 @@ export function TerminalView({ layout, infoOf, tabs, space, onOpenTerm, onFocusP
               info={infoOf(p.ref)}
               focused={p.id === focus.id}
               many={many}
+              home={home}
               style={paneStyle(geo.panes.get(p.id)!)}
               theme={theme}
               onFocus={(id) => {

@@ -421,7 +421,9 @@ kbd {
 }
 
 /* The folder after the name gives way first. */
-/* The terminals of the space on screen, as tabs; a long row scrolls. */
+/* The terminals of the space on screen, as tabs; a long row scrolls. A tab is the
+   program's mark, its name and how it is doing; the one on screen, and one under the
+   pointer, can be closed. */
 .term-tabs {
   display: flex;
   align-items: center;
@@ -433,21 +435,15 @@ kbd {
 }
 
 .term-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
   flex: 0 1 auto;
-  min-width: 60px;
-  max-width: 200px;
-  height: 28px;
-  margin: 0;
-  padding: 0 10px;
-  border: 0;
+  min-width: 64px;
+  max-width: 220px;
+  height: 30px;
   border-radius: var(--r-ctl);
-  background: transparent;
   color: var(--muted);
-  font: 400 13px/18px var(--sans);
-  white-space: nowrap;
 }
 
 .term-tab:hover {
@@ -460,6 +456,23 @@ kbd {
   color: var(--text);
 }
 
+.term-tab-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: var(--r-ctl);
+  background: transparent;
+  color: inherit;
+  font: 400 13px/18px var(--sans);
+  white-space: nowrap;
+}
+
 .term-tab-name {
   min-width: 0;
   margin: 0;
@@ -468,7 +481,72 @@ kbd {
   text-overflow: ellipsis;
 }
 
-.term-tab-new {
+.term-tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-right: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-tiny);
+  background: transparent;
+  color: var(--faint);
+  visibility: hidden;
+}
+
+.term-tab.active .term-tab-close {
+  visibility: visible;
+}
+
+/* Another tab's close button takes no room: it comes over the end of the tab, which fades under it. */
+.term-tab:not(.active) .term-tab-main {
+  padding-right: 10px;
+}
+
+.term-tab:not(.active) .term-tab-close {
+  position: absolute;
+  top: 5px;
+  right: 0;
+}
+
+.term-tab:not(.active):is(:hover, :focus-within) .term-tab-close {
+  visibility: visible;
+}
+
+.term-tab:not(.active):is(:hover, :focus-within) .term-tab-main {
+  -webkit-mask-image: linear-gradient(to left, transparent 24px, #000 44px);
+  mask-image: linear-gradient(to left, transparent 24px, #000 44px);
+}
+
+.term-tab-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* A terminal's own mark, in its tab and at the top of its pane. */
+.term-mark {
+  flex: none;
+  color: var(--muted);
+}
+
+:is(.term-tab, .tp-head, .tab-menu) .agent-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 9.5px;
+}
+
+:is(.term-tab, .tp-head, .tab-menu) .agent-pill {
+  height: 15px;
+  min-width: 16px;
+  font-size: 10.5px;
+}
+
+.term-tab-new,
+.term-tab-more {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -482,9 +560,23 @@ kbd {
   color: var(--muted);
 }
 
-.term-tab-new:hover {
+.term-tab-new:hover,
+.term-tab-more:hover,
+.term-tab-more[aria-expanded='true'] {
   background: var(--hover);
   color: var(--text);
+}
+
+.term-tab-list {
+  flex: none;
+}
+
+/* The list of the space's terminals, under its button. */
+.pane-menu.tab-menu {
+  width: 260px;
+  max-height: min(420px, calc(100vh - 80px));
+  overflow-y: auto;
+  -webkit-app-region: no-drag;
 }
 
 .crumbs > .sub {
@@ -3029,6 +3121,8 @@ kbd {
 
 .term-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   border: 1px solid var(--line);
@@ -3037,9 +3131,15 @@ kbd {
   overflow: hidden;
 }
 
+.term-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
 .term-box {
   position: absolute;
-  inset: 10px 4px 6px 12px;
+  inset: 2px 4px 6px 12px;
 }
 
 .term-box .xterm {
@@ -3149,32 +3249,53 @@ kbd {
   text-overflow: ellipsis;
 }
 
-.panes.many .term-pane.focused .term-card {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+/* The panes without the keys step back. */
+.panes.many .term-pane :is(.tp-head, .term-body) {
+  transition: opacity 0.15s;
 }
 
-/* With more than one pane, each says what it shows. */
+.panes.many .term-pane:not(.focused) :is(.tp-head, .term-body) {
+  opacity: 0.55;
+}
+
+/* A pane's top: the program's mark, the terminal's name, its folder and branch, and how it is doing. */
 .tp-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex: none;
-  height: 26px;
-  padding: 0 2px 0 6px;
-  color: var(--faint);
-  font-size: 12px;
+  height: 34px;
+  padding: 0 8px 0 12px;
+  color: var(--muted);
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
-.term-pane.focused .tp-head {
-  color: var(--text-2);
+.tp-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 600;
 }
 
-.tp-name {
-  flex: 1;
+.tp-where {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--faint);
+  user-select: text;
+}
+
+.tp-fill {
+  flex: 1 0 0;
+}
+
+.tp-status {
+  max-width: 45%;
 }
 
 .tp-close {
@@ -3232,9 +3353,10 @@ kbd {
   height: 2px;
 }
 
+/* The line between panes lights up under the pointer, and while it moves. */
 .pane-divider:hover::after,
 body:is(.resizing-row, .resizing-column) .pane-divider::after {
-  background: var(--line-strong);
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
 }
 
 body.resizing-row,
@@ -3329,7 +3451,15 @@ body.resizing-column * {
 
 .split-btns {
   display: flex;
+  align-items: center;
   gap: 4px;
+}
+
+.bar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line-strong);
 }
 
 /* A tab on screen in another pane. */

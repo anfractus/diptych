@@ -688,8 +688,10 @@ export function App() {
   };
   /** A terminal closed from its pane: the pane goes too, when it was not the only one. */
   const termClosed = (ref: TermRef) => {
-    const at = layout && leaves(layout.root).length > 1 ? paneOf(layout, ref) : undefined;
-    const next = at && layout ? closePane(layout, at.id) : undefined;
+    const at = layout ? paneOf(layout, ref) : undefined;
+    // A tab not on screen: it leaves the tabs, and the screen stays as it is.
+    if (layout && !at) return;
+    const next = at && layout && leaves(layout.root).length > 1 ? closePane(layout, at.id) : undefined;
     if (next && shownSpaceId) {
       setLayouts((all) => withLayout(all, shownSpaceId, next));
       setView({ kind: 'terminal', ref: focusedPane(next).ref });
@@ -903,6 +905,7 @@ export function App() {
             infoOf={infoOf}
             tabs={shownSpace?.terminals ?? (shownInfo ? [shownInfo] : [])}
             space={shownSpace ? (shownTerm.machine ? `${shownSpace.name} on ${shownTerm.machine}` : shownSpace.name) : undefined}
+            home={groups.find((g) => g.machine === shownTerm.machine)?.home}
             onOpenTerm={(ref) => setView({ kind: 'terminal', ref })}
             onFocusPane={focusPane}
             onNewTab={() => void newTerm(shownTerm.machine, shownSpace && shownSpace.key !== HOME_WORKSPACE ? shownSpace.folder : undefined)}
