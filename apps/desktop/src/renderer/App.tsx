@@ -605,8 +605,10 @@ export function App() {
         )
       : storedLayout;
   const layout = shownTerm ? placeTerm(keptLayout, shownTerm) : undefined;
+  // Kept only while the stored layout is still the one it came from: a split made in the
+  // meantime is newer, and the next render works from it.
   useEffect(() => {
-    if (shownSpaceId && layout) setLayouts((all) => withLayout(all, shownSpaceId, layout));
+    if (shownSpaceId && layout) setLayouts((all) => (all.get(shownSpaceId) === storedLayout ? withLayout(all, shownSpaceId, layout) : all));
   }, [shownSpaceId, layout]);
 
   // The terminals on screen, in a window that has the user, have been seen: their done is over.
