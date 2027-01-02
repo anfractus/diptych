@@ -175,6 +175,8 @@ Changed files are listed on the left with what happened to them (`M` changed, `A
 
 In the desktop app, what is staged is listed apart from the rest, so you can shape a commit without leaving the window. Stage or unstage a file from its row or with `space`, or just one part of it from the diff, then write a message and press **Commit** or `ctrl+enter`. Before it does anything, Diptych asks git again: if a file changed since you looked at it, nothing is staged or committed until you have seen what changed. Nothing is ever pushed, pulled or thrown away.
 
+Reviewing is easier there too. The words that changed inside a line are marked, so a renamed value or a fixed typo stands out, and a line that changed faces what it became when the diff is side by side. The lines a diff leaves out between changes are a click away, or all of them at once with **Whole file**. Press `v` to mark a file viewed as you go: it stays checked until it changes again, and the count at the top tells you how far you are. Pick **Unified**, **Split** or **Auto**, turn wrapping off to keep long lines on one row, or hide the list for more room.
+
 The list keeps up as you work: save a file, let an agent edit one, or make a commit, and it changes with it. Press `f` to see the selected file in the file view. Looking takes no lock in your repository, so it never gets in the way of the git commands you or your agents run.
 
 ## Attachments
