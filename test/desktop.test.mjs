@@ -16,7 +16,7 @@ import { ALERT_GAP_MS, alertFor } from '../apps/desktop/dist/main/alerts.js';
 import { APP_ID } from '../apps/desktop/dist/main/identity.js';
 import { ChatBridge } from '../apps/desktop/dist/main/chat.js';
 import * as check from '../apps/desktop/dist/main/checks.js';
-import { FilesHub, folderLabel, folderPath } from '../apps/desktop/dist/main/files.js';
+import { FilesHub, folderLabel, folderPath, startsProgram } from '../apps/desktop/dist/main/files.js';
 import { TerminalHub } from '../apps/desktop/dist/main/terminals.js';
 import { FILES_ACTIONS, HISTORY_LINES } from '../apps/desktop/dist/shared/api.js';
 
@@ -646,6 +646,10 @@ test('What the window asks of the file view is checked', () => {
   assert.throws(() => check.commitMessage(null), check.BadRequest);
   for (const p of [undefined, null, '']) assert.equal(check.optionalPath(p), undefined);
   assert.throws(() => check.optionalPath('a\0'), check.BadRequest);
+  for (const k of ['file', 'folder']) assert.equal(check.makeKind(k), k);
+  for (const k of ['link', '', null, 1]) assert.throws(() => check.makeKind(k), check.BadRequest);
+  assert.equal(check.fileName('notes.md'), 'notes.md');
+  for (const n of ['', 'a\0b', 'x'.repeat(256), 5, null]) assert.throws(() => check.fileName(n), check.BadRequest);
 });
 
 test('The file view shows a folder, a file and what changed, and stops when closed', async () => {
@@ -772,5 +776,162 @@ test('The file view shows a folder, a file and what changed, and stops when clos
   } finally {
     files.close();
     terms.close();
+  }
+});
+
+test('Files are made, renamed, moved, copied and trashed from the tree, and each change is taken back', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-desktop-core-');
+  const dir = fs.realpathSync(tempDir('diptych-desktop-manage-'));
+  const at = (...p) => path.join(dir, ...p);
+  fs.mkdirSync(at('src'));
+  fs.writeFileSync(at('src', 'main.rs'), 'fn main() {}\n');
+  fs.writeFileSync(at('README.md'), '# Hello\n');
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'first');
+  fs.writeFileSync(at('src', 'main.rs'), 'fn main() { }\n');
+
+  const r = recorder();
+  const terms = new TerminalHub(r.handlers, { core: MOCK });
+  const sent = [];
+  const files = new FilesHub((m) => terms.link(m), (s) => sent.push(s), dir);
+  const last = () => sent.at(-1);
+  // Marks are sent once, when they change; the window keeps them.
+  const marks = () => {
+    for (let i = sent.length - 1; i >= 0; i--) if (sent[i]?.marksChanged) return sent[i].marks?.paths ?? null;
+    return null;
+  };
+  const row = (name) => last().rows.find((x) => x.kind === 'entry' && x.name === name);
+  try {
+    await files.open('tree', undefined, undefined);
+    // Git's marks: the changed file, and the folder that holds it.
+    await until(() => marks()?.[at('src', 'main.rs')] === 'M', 'the marks');
+    assert.equal(marks()[at('src')], '•');
+    assert.equal(marks()[at('README.md')], undefined);
+
+    // A new file and a new folder, each selected once made.
+    await files.make('file', dir, 'notes.md');
+    assert.equal(fs.readFileSync(at('notes.md'), 'utf8'), '');
+    assert.ok(samePath(last().selected, at('notes.md')));
+    await until(() => marks()?.[at('notes.md')] === 'U', 'the new file marked');
+    await files.make('folder', at('src'), 'lib');
+    assert.ok(fs.statSync(at('src', 'lib')).isDirectory());
+    assert.ok(row('src').expanded && row('lib'), 'the folder opens to show what was made in it');
+    assert.ok(samePath(last().selected, at('src', 'lib')));
+    // Nothing is replaced, names keep to the machine's rules, and only what the tree lists is touched.
+    await assert.rejects(files.make('file', dir, 'README.md'), /already exists/);
+    await assert.rejects(files.make('file', dir, 'a/b'), /cannot hold \//);
+    await assert.rejects(files.make('folder', dir, '..'), /cannot name a file/);
+    if (process.platform === 'win32') await assert.rejects(files.make('file', dir, 'con.txt'), /kept for a device/);
+    await assert.rejects(files.rename(at('elsewhere.txt'), 'x.txt'), /no longer in the list/);
+    await assert.rejects(files.make('file', path.dirname(dir), 'x.txt'), /no longer in the list/);
+    await assert.rejects(files.trash(path.dirname(dir)), /no longer in the list/);
+
+    await files.rename(at('notes.md'), 'todo.md');
+    assert.ok(fs.existsSync(at('todo.md')) && !fs.existsSync(at('notes.md')));
+    assert.ok(samePath(last().selected, at('todo.md')));
+    await files.move(at('todo.md'), at('src', 'lib'));
+    assert.ok(fs.existsSync(at('src', 'lib', 'todo.md')));
+    assert.ok(samePath(last().selected, at('src', 'lib', 'todo.md')));
+    await assert.rejects(files.move(at('src'), at('src', 'lib')), /inside itself/);
+    await files.duplicate(at('README.md'));
+    assert.equal(fs.readFileSync(at('README copy.md'), 'utf8'), '# Hello\n');
+    await files.duplicate(at('README.md'));
+    assert.ok(fs.existsSync(at('README copy 2.md')));
+    await assert.rejects(files.paste(dir), /Copy a file or a folder first/);
+    files.keep(at('src'));
+    await until(() => last().kept === 'src', 'what was copied');
+    await files.paste(dir);
+    assert.ok(fs.existsSync(at('src copy', 'lib', 'todo.md')), 'a folder is copied with what it holds');
+    await assert.rejects(files.paste(at('src', 'lib')), /inside itself/);
+
+    // The Trash, never a delete.
+    await files.trash(at('README copy 2.md'));
+    assert.ok(!fs.existsSync(at('README copy 2.md')));
+    assert.ok(!row('README copy 2.md'));
+
+    // Ctrl+Z takes each change back, the latest first; what was made goes to the Trash.
+    assert.equal(await files.undo(), 'Put “README copy 2.md” back from the Trash.');
+    assert.ok(fs.existsSync(at('README copy 2.md')));
+    assert.ok(row('README copy 2.md'), 'the tree shows what came back');
+    assert.equal(await files.undo(), 'Moved “src copy” to the Trash.');
+    assert.equal(await files.undo(), 'Moved “README copy 2.md” to the Trash.');
+    assert.equal(await files.undo(), 'Moved “README copy.md” to the Trash.');
+    assert.equal(await files.undo(), 'Moved “todo.md” back.');
+    assert.ok(fs.existsSync(at('todo.md')));
+    assert.equal(await files.undo(), 'Renamed “todo.md” back to “notes.md”.');
+    assert.equal(await files.undo(), 'Moved “lib” to the Trash.');
+    assert.equal(await files.undo(), 'Moved “notes.md” to the Trash.');
+    assert.equal(await files.undo(), null);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['.git', 'README.md', 'src']);
+    assert.deepEqual(fs.readdirSync(at('src')), ['main.rs']);
+
+    // Files of this computer are shown and opened by the system, not those of a machine.
+    assert.deepEqual(files.localEntry(at('README.md')), { path: at('README.md'), folder: false });
+    assert.throws(() => files.localEntry(at('gone.md')), /no longer in the list/);
+  } finally {
+    files.close();
+    terms.close();
+  }
+});
+
+test('A tree opened above a repository marks what changed in it while it is open', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-desktop-core-');
+  const dir = fs.realpathSync(tempDir('diptych-desktop-above-'));
+  const at = (...p) => path.join(dir, ...p);
+  fs.mkdirSync(at('project', 'src'), { recursive: true });
+  fs.writeFileSync(at('project', 'src', 'main.rs'), 'fn main() {}\n');
+  fs.writeFileSync(at('loose.txt'), 'not kept by git\n');
+  git(at('project'), 'init', '-q', '-b', 'main');
+  git(at('project'), 'add', '.');
+  git(at('project'), 'commit', '-q', '-m', 'first');
+  fs.writeFileSync(at('project', 'src', 'main.rs'), 'fn main() { }\n');
+
+  const r = recorder();
+  const terms = new TerminalHub(r.handlers, { core: MOCK });
+  const sent = [];
+  const files = new FilesHub((m) => terms.link(m), (s) => sent.push(s), dir);
+  const marks = () => {
+    for (let i = sent.length - 1; i >= 0; i--) if (sent[i]?.marksChanged) return sent[i].marks;
+    return null;
+  };
+  try {
+    await files.open('tree', undefined, undefined);
+    // The folder shown is in no repository: nothing is marked until the project is opened.
+    await new Promise((done) => setTimeout(done, 500));
+    assert.equal(marks(), null);
+    await files.toggle(at('project'));
+    await until(() => marks()?.paths[at('project', 'src', 'main.rs')] === 'M', 'the marks of the project');
+    assert.deepEqual(marks().repos, [at('project')]);
+    assert.equal(marks().paths[at('project', 'src')], '•');
+    assert.equal(marks().paths[at('project')], '•');
+    assert.equal(marks().paths[at('loose.txt')], undefined);
+    // Closed again, its marks go with it.
+    await files.toggle(at('project'));
+    await until(() => marks() === null, 'the marks gone');
+  } finally {
+    files.close();
+    terms.close();
+  }
+});
+
+test('The window opens files with the apps of this computer, never programs', async () => {
+  const dir = tempDir('diptych-open-');
+  const put = (name) => {
+    fs.writeFileSync(path.join(dir, name), 'x');
+    return path.join(dir, name);
+  };
+  assert.equal(await startsProgram(put('notes.md'), 'win32', {}), false);
+  assert.equal(await startsProgram(put('photo.png'), 'darwin', {}), false);
+  for (const name of ['setup.EXE', 'run.bat', 'go.cmd', 'script.ps1', 'link.lnk', 'page.url', 'install.msi']) assert.equal(await startsProgram(put(name), 'win32', {}), true, name);
+  assert.equal(await startsProgram(put('tool.xyz'), 'win32', { PATHEXT: '.COM;.XYZ' }), true, 'what PATHEXT names runs too');
+  for (const name of ['start.command', 'build.sh', 'app.desktop', 'tool.AppImage']) assert.equal(await startsProgram(put(name), 'linux', {}), true, name);
+  // A folder opens in the file manager; what is not there is not opened.
+  assert.equal(await startsProgram(dir, 'win32', {}), false);
+  assert.equal(await startsProgram(path.join(dir, 'missing.md'), 'win32', {}), true);
+  if (process.platform !== 'win32') {
+    const runnable = put('runnable');
+    fs.chmodSync(runnable, 0o755);
+    assert.equal(await startsProgram(runnable, process.platform, {}), true, 'a file anyone may run');
   }
 });

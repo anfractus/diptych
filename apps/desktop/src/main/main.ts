@@ -36,7 +36,7 @@ import { TITLEBAR_HEIGHT, type SettingsPageId, type Tone, type WindowTheme } fro
 import { Accounts } from './accounts.js';
 import { alertFor } from './alerts.js';
 import { ChatBridge } from './chat.js';
-import { FilesHub } from './files.js';
+import { FilesHub, startsProgram } from './files.js';
 import * as check from './checks.js';
 import { APP_ID } from './identity.js';
 import { TerminalHub } from './terminals.js';
@@ -337,6 +337,17 @@ function registerRequests(): void {
   handle('files:stage', (shown) => fileViews().stage(check.changes(shown)));
   handle('files:stage-hunk', (key, version, hunk) => fileViews().stageHunk(check.changeKey(key), check.seq(version), check.seq(hunk)));
   handle('files:commit', (message, staged) => fileViews().commit(check.commitMessage(message), check.changes(staged)));
+  handle('files:make', (kind, folder, name) => fileViews().make(check.makeKind(kind), check.filePath(folder), check.fileName(name)));
+  handle('files:rename', (where, name) => fileViews().rename(check.filePath(where), check.fileName(name)));
+  handle('files:move', (where, folder) => fileViews().move(check.filePath(where), check.filePath(folder)));
+  handle('files:duplicate', (where) => fileViews().duplicate(check.filePath(where)));
+  handle('files:keep', (where) => fileViews().keep(check.filePath(where)));
+  handle('files:paste', (folder) => fileViews().paste(check.filePath(folder)));
+  handle('files:trash', (where) => fileViews().trash(check.filePath(where)));
+  handle('files:undo', () => fileViews().undo());
+  handle('files:reveal', (where) => shell.showItemInFolder(fileViews().localEntry(check.filePath(where)).path));
+  handle('files:open-default', (where) => openWithSystem(check.filePath(where)));
+  handle('files:add', (folder) => addFiles(check.filePath(folder)));
   listen('files:close', () => files?.close());
 
   listen('open-link', (url) => openExternal(url));
@@ -501,6 +512,24 @@ async function pickTerminalFolder(size: { cols: number; rows: number }): Promise
   const picked = await dialog.showOpenDialog(win, { title: 'Open a space', buttonLabel: 'Open', defaultPath: os.homedir(), properties: ['openDirectory'] });
   const folder = picked.canceled ? undefined : picked.filePaths[0];
   return folder ? terminals().create(undefined, size, folder) : null;
+}
+
+/** Opens a file of the tree on this computer in the system's app for it; programs are not started. */
+async function openWithSystem(where: string): Promise<void> {
+  const entry = fileViews().localEntry(where);
+  if (await startsProgram(entry.path)) throw new Error('Diptych opens files, not programs. Show it in the file manager instead.');
+  if (await shell.openPath(entry.path)) throw new Error('No app on this computer opens it.');
+}
+
+/**
+ * Copies files the person picks into a folder of the tree. The paths stay in
+ * the main process; the window hears only how many were added.
+ */
+async function addFiles(folder: string): Promise<number> {
+  if (!win || win.isDestroyed()) return 0;
+  const picked = await dialog.showOpenDialog(win, { title: 'Add files', buttonLabel: 'Add', defaultPath: os.homedir(), properties: ['openFile', 'multiSelections'] });
+  if (picked.canceled || !picked.filePaths.length) return 0;
+  return fileViews().addFiles(folder, picked.filePaths);
 }
 
 /**

@@ -36,7 +36,7 @@ import { safeText, splitLines } from './text.js';
 import { isInside, joinPath, parentPath, sepOf, type Sep } from './tree.js';
 
 /** What `command.run` answers. */
-interface RunResult {
+export interface RunResult {
   exit_code?: number;
   timed_out: boolean;
   stdout: string;
@@ -119,7 +119,7 @@ function describe(err: unknown, machine: string | undefined): string {
 }
 
 /** Paths git gives are relative, with `/`, on every system. */
-function nativeOf(path: string, sep: Sep): string {
+export function nativeOf(path: string, sep: Sep): string {
   return sep === '\\' ? path.replace(/\//g, '\\') : path;
 }
 
@@ -751,7 +751,7 @@ export class ChangesView {
   }
 }
 
-interface RunMore {
+export interface RunMore {
   /** Text for git's standard input. */
   input?: string;
   timeoutMs?: number;
@@ -759,7 +759,7 @@ interface RunMore {
 }
 
 /** Runs git in `cwd` on a machine, through its diptych-core. */
-function run(ch: CoreChannel, cwd: string, args: string[], maxOutput = 1 << 20, more: RunMore = {}): Promise<RunResult> {
+export function run(ch: CoreChannel, cwd: string, args: string[], maxOutput = 1 << 20, more: RunMore = {}): Promise<RunResult> {
   return ch.request<RunResult>('command.run', {
     argv: gitArgv(args),
     cwd,

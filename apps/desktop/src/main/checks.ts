@@ -1,12 +1,13 @@
 // Requests from the window are checked here before anything acts on them.
 // The window shows text from chats, terminals and other machines; if a page
 // ever ran something it should not, it still could only ask for these.
+import { NAME_MAX } from '@diptych/client/files/actions.js';
 import { CHANGE_KINDS, COMMIT_MESSAGE_MAX, type Change, type ChangeKind, type ChangeSide } from '@diptych/client/files/git.js';
 import type { TermRef } from '@diptych/client/terminal/link.js';
 import { ATTACH_LIMITS } from '@diptych/protocol/attachments.js';
 import { EXTENSION_ID } from '@diptych/protocol/extension.js';
 import { ACCOUNT_ID } from '@diptych/protocol/rpc.js';
-import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type PreferencesPatch, type SettingsPageId, type SignInOptions, type WindowTheme } from '../shared/api.js';
+import { CHAT_METHODS, FILES_ACTIONS, SETTINGS_PAGES, type ChatMethod, type FilesAction, type FilesKind, type MakeKind, type PreferencesPatch, type SettingsPageId, type SignInOptions, type WindowTheme } from '../shared/api.js';
 
 /** The same rule diptych-core has for machine names. */
 const MACHINE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -93,6 +94,18 @@ export function filesAction(v: unknown): FilesAction {
 export function filePath(v: unknown): string {
   if (typeof v === 'string' && v.length > 0 && v.length <= 4096 && !v.includes('\0')) return v;
   throw new BadRequest('Bad path.');
+}
+
+/** What the tree makes. */
+export function makeKind(v: unknown): MakeKind {
+  if (v === 'file' || v === 'folder') return v;
+  throw new BadRequest('Bad request.');
+}
+
+/** A name for a file or a folder; the file view holds it to its machine's rules. */
+export function fileName(v: unknown): string {
+  if (typeof v === 'string' && v.length > 0 && v.length <= NAME_MAX && !v.includes('\0')) return v;
+  throw new BadRequest('Bad name.');
 }
 
 /** A change in a repository, as the window was shown it; anything else in it is left out. */

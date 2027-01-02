@@ -83,7 +83,7 @@ function handle(req) {
   const fail = (code, message) => send({ id: req.id, error: { code, message } });
   switch (req.method) {
     case 'hello':
-      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels', 'status', 'events', 'resume'] });
+      return reply({ protocol: 1, version: '0.0.0-mock', pid: process.pid, features: ['attach', 'labels', 'status', 'events', 'resume', 'file-actions'] });
     case 'events.subscribe': {
       reply({});
       let before = new Map(list.map((t) => [t.id, JSON.stringify(t)]));
@@ -111,6 +111,12 @@ function handle(req) {
     case 'file.list':
     case 'file.read':
     case 'file.watch':
+    case 'file.write':
+    case 'file.mkdir':
+    case 'file.rename':
+    case 'file.copy':
+    case 'file.trash':
+    case 'file.restore':
       if (noFiles) return fail(-32601, 'unknown method');
       return files(req, reply, fail);
     case 'command.run':
@@ -209,6 +215,7 @@ function files(req, reply, fail) {
       return fileError(err, at, fail);
     }
   }
+  if (req.method !== 'file.watch') return fileChange(req.method, p, reply, fail);
   // file.watch: folders, not their insides; changes gathered for a moment.
   const roots = (p.paths ?? []).map(resolvePath);
   const pending = new Set();
@@ -228,6 +235,75 @@ function files(req, reply, fail) {
     return fileError(err, roots[0], fail);
   }
   reply({ paths: roots });
+}
+
+/** What a stand-in Trash holds: where each path went, the latest last. */
+function trashFolder() {
+  const dir = path.join(home, 'trash');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function infoOf(at) {
+  const st = fs.lstatSync(at);
+  return { kind: st.isSymbolicLink() ? 'link' : st.isDirectory() ? 'folder' : 'file', size: st.size, modified: Math.floor(st.mtimeMs) };
+}
+
+/**
+ * Making, renaming, copying and trashing, as diptych-core does them: nothing
+ * is replaced, a folder never goes inside itself, and the Trash gives back.
+ */
+function fileChange(method, p, reply, fail) {
+  const at = typeof p.path === 'string' ? resolvePath(p.path) : undefined;
+  const to = typeof p.to === 'string' && p.to ? resolvePath(p.to) : undefined;
+  if (!at) return fail(-32602, 'path is missing');
+  const inside = (a, b) => a.toLowerCase().startsWith(b.toLowerCase() + path.sep) || a.toLowerCase() === b.toLowerCase();
+  try {
+    switch (method) {
+      case 'file.write': {
+        if (p.create_new && fs.existsSync(at)) return fail(-32006, `${at} already exists`);
+        fs.writeFileSync(at, p.encoding === 'base64' ? Buffer.from(p.content, 'base64') : p.content);
+        return reply(infoOf(at));
+      }
+      case 'file.mkdir':
+        if (fs.existsSync(at)) return fail(-32006, `${at} already exists`);
+        fs.mkdirSync(at);
+        return reply(infoOf(at));
+      case 'file.rename':
+      case 'file.copy': {
+        if (!to) return fail(-32602, 'to is missing');
+        if (!fs.existsSync(at)) return fail(-32001, `nothing is at ${at}`);
+        if (fs.statSync(at).isDirectory() && inside(to, at) && to.toLowerCase() !== at.toLowerCase()) return fail(-32602, `${at} cannot go inside itself`);
+        const same = method === 'file.rename' && to.toLowerCase() === at.toLowerCase();
+        if (fs.existsSync(to) && !same) return fail(-32006, `${to} already exists`);
+        if (method === 'file.rename') fs.renameSync(at, to);
+        else fs.cpSync(at, to, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true });
+        return reply(infoOf(to));
+      }
+      case 'file.trash': {
+        if (!fs.existsSync(at)) return fail(-32001, `nothing is at ${at}`);
+        const dir = trashFolder();
+        const kept = path.join(dir, `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        fs.renameSync(at, kept);
+        fs.appendFileSync(path.join(dir, 'index.jsonl'), JSON.stringify({ path: at, kept }) + '\n');
+        return reply({});
+      }
+      case 'file.restore': {
+        if (fs.existsSync(at)) return fail(-32006, `${at} already exists`);
+        const index = path.join(trashFolder(), 'index.jsonl');
+        const items = fs.existsSync(index) ? fs.readFileSync(index, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+        const item = items.findLast((i) => i.path.toLowerCase() === at.toLowerCase() && fs.existsSync(i.kept));
+        if (!item) return fail(-32001, `nothing from ${at} is in the Trash`);
+        fs.renameSync(item.kept, at);
+        return reply(infoOf(at));
+      }
+      default:
+        return undefined;
+    }
+  } catch (err) {
+    if (err.code === 'ENOENT') return fail(-32001, `nothing is at ${err.path ?? at}`);
+    return fail(-32007, `cannot change ${at}: ${err.code}`);
+  }
 }
 
 /** Runs a program as diptych-core does: no shell, output capped, a time limit. */

@@ -100,7 +100,18 @@ interface FilesBase {
   watching: boolean;
 }
 
+/** What the tree makes. */
+export type MakeKind = 'file' | 'folder';
+
 /** The file view as it is now. Text in it comes from files and git: show it with safeText. */
+/** Git's marks for the file tree. */
+export interface FilesMarks {
+  /** The folders whose changes are marked: the tree's own, when it is in a repository, and repositories opened in it. */
+  repos: string[];
+  /** A changed file's letter (`M`, `U`, `D`…), `•` for a folder holding changes, by path. */
+  paths: Record<string, string>;
+}
+
 export type FilesState =
   | (FilesBase & {
       kind: 'tree';
@@ -111,6 +122,11 @@ export type FilesState =
       /** The preview is sent only when it changed; otherwise the last one stands. */
       previewChanged: boolean;
       preview: Preview | null;
+      /** Git's marks; null outside a repository. Sent only when they changed; otherwise the last ones stand. */
+      marksChanged: boolean;
+      marks: FilesMarks | null;
+      /** The name of what was copied, when it can be pasted here. */
+      kept?: string;
     })
   | (FilesBase & {
       kind: 'changes';
@@ -215,7 +231,12 @@ export interface DiptychApi {
     /** A notification about a terminal was clicked: show it. */
     onShow(fn: (ref: TermRef) => void): () => void;
   };
-  /** Files and changes. Files are only read; in a repository, changes can be staged, unstaged and committed, and nothing else is written. */
+  /**
+   * Files and changes. In the tree, entries are made, renamed, moved, copied
+   * and moved to the Trash, each only as the tree lists it; nothing is deleted
+   * for good or replaced, and `undo` takes changes back. In a repository,
+   * changes can be staged, unstaged and committed.
+   */
   files: {
     /** `where`: a folder, from the home folder when relative; the home folder when left out. `select`: an absolute path to start on. */
     open(kind: FilesKind, machine: string | undefined, where?: string, select?: string): Promise<FilesState | null>;
@@ -231,6 +252,28 @@ export interface DiptychApi {
     stageHunk(key: string, version: number, hunk: number): Promise<void>;
     /** Commits what is staged, which must still be `staged` as shown. Answers with the new commit's short name. */
     commit(message: string, staged: Change[]): Promise<string>;
+    /** Makes an empty file or a folder named `name` in `folder`, the root or a folder of the tree, and selects it. */
+    make(kind: MakeKind, folder: string, name: string): Promise<void>;
+    /** Renames an entry of the tree within its folder. */
+    rename(path: string, name: string): Promise<void>;
+    /** Moves an entry of the tree into one of its folders. */
+    move(path: string, folder: string): Promise<void>;
+    /** A copy beside the entry, named like `notes copy.md`. */
+    duplicate(path: string): Promise<void>;
+    /** Keeps an entry to paste. */
+    keep(path: string): Promise<void>;
+    /** Pastes a copy of what was kept into `folder`. */
+    paste(folder: string): Promise<void>;
+    /** Moves an entry to the Trash. */
+    trash(path: string): Promise<void>;
+    /** Takes back the last change made to files; answers with what happened, or null when there was nothing. */
+    undo(): Promise<string | null>;
+    /** Shows an entry of a tree on this computer in the system's file manager. */
+    reveal(path: string): Promise<void>;
+    /** Opens a file of a tree on this computer with the system's app for it. Programs are not started. */
+    openDefault(path: string): Promise<void>;
+    /** Asks the user for files of this computer and adds copies to `folder`; answers with how many. */
+    addFiles(folder: string): Promise<number>;
     close(): void;
   };
   onNotice(fn: (notice: { text: string; tone: Tone }) => void): () => void;

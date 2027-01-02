@@ -8,3 +8,6 @@ export { safeText };
 export function shownLine(line: string): string {
   return line.includes('\t') ? line.split('\t').map(safeText).join('\t') : safeText(line);
 }
+
+/** What a row of the file tree carries when it is dragged: its path. */
+export const FILE_DRAG = 'application/x-diptych-path';

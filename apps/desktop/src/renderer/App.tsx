@@ -7,7 +7,7 @@ import type { Term, TermRef } from '@diptych/client/terminal/link.js';
 import { closePane, focusedPane, leaves, MAX_PANES, paneOf, place as placeTerm, prune, resizeSplit, sameRef, split, type SplitWay } from '@diptych/client/terminal/panes.js';
 import { folderKey, HOME_WORKSPACE, workspacesOf, type Workspace } from '@diptych/client/terminal/workspaces.js';
 import type { AttachmentInput, CatalogEntry, Chat, ChatSummary, DownloadState, ExtensionInfo, Settings } from '@diptych/protocol/types.js';
-import type { CoreAbsent, FilesAction, FilesKind, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
+import type { CoreAbsent, FilesAction, FilesKind, FilesMarks, FilesState, SettingsShown, TermGroup, Tone } from '../shared/api.js';
 import { api } from './api.js';
 import { ActivityBar, type Activity } from './ActivityBar.js';
 import { ChangesPane } from './ChangesPane.js';
@@ -47,12 +47,21 @@ interface FilesShown {
   state: FilesState;
   preview: Preview | null;
   diff: DiffView | null;
+  /** The tree's git marks, also sent only when they change. */
+  marks: FilesMarks | null;
 }
 
 function mergeFiles(prev: FilesShown | null, s: FilesState): FilesShown {
   const same = prev?.state.kind === s.kind && prev.state.id === s.id;
-  if (s.kind === 'tree') return { state: s, preview: s.previewChanged ? s.preview : same ? (prev?.preview ?? null) : null, diff: null };
-  return { state: s, preview: null, diff: s.diffChanged ? s.diff : same ? (prev?.diff ?? null) : null };
+  if (s.kind === 'tree') {
+    return {
+      state: s,
+      preview: s.previewChanged ? s.preview : same ? (prev?.preview ?? null) : null,
+      diff: null,
+      marks: s.marksChanged ? s.marks : same ? (prev?.marks ?? null) : null,
+    };
+  }
+  return { state: s, preview: null, diff: s.diffChanged ? s.diff : same ? (prev?.diff ?? null) : null, marks: null };
 }
 type Boot = { kind: 'starting' } | { kind: 'ready' } | { kind: 'failed'; message: string };
 interface Notice {
@@ -895,7 +904,7 @@ export function App() {
         ) : null}
         {view.kind === 'files' && files ? (
           files.state.kind === 'tree' ? (
-            <FilesPane state={files.state} preview={files.preview} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} />
+            <FilesPane state={files.state} preview={files.preview} marks={files.marks} onAct={filesAct} onSelect={filesSelect} onToggle={filesToggle} onClose={closeFiles} onNotice={notify} />
           ) : (
             <ChangesPane state={files.state} diff={files.diff} onAct={filesAct} onSelect={filesSelect} onClose={closeFiles} onNotice={notify} />
           )

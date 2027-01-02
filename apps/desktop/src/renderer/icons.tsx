@@ -473,3 +473,114 @@ export const DropIcon = (p: IconProps) => (
     <path d="M8 2.25v7.5M5 6.75l3 3 3-3M2.75 10.25v1.5c0 .83.67 1.5 1.5 1.5h7.5c.83 0 1.5-.67 1.5-1.5v-1.5" />
   </Icon>
 );
+
+/** An open folder: its front leaning out. */
+export const FolderOpenIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M2.5 11.5V4.6c0-.75.6-1.35 1.35-1.35h2.1c.4 0 .77.18 1.03.48l.9 1.07h3.67c.75 0 1.35.6 1.35 1.35v.6" />
+    <path d="M2.5 11.5l1.55-3.9c.2-.5.69-.85 1.24-.85h8.06c.48 0 .8.48.62.92l-1.43 3.6c-.2.5-.69.83-1.23.83H3.33c-.46 0-.83-.37-.83-.6z" />
+  </Icon>
+);
+
+/** A page with its corner folded and nothing on it. */
+export const BlankFileIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.25 2.25H5A1.25 1.25 0 0 0 3.75 3.5v9A1.25 1.25 0 0 0 5 13.75h6a1.25 1.25 0 0 0 1.25-1.25V5.25z" />
+    <path d="M9.25 2.25v3h3" />
+  </Icon>
+);
+
+/** Code: a page with angle brackets on it. */
+export const CodeFileIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.25 2.25H5A1.25 1.25 0 0 0 3.75 3.5v9A1.25 1.25 0 0 0 5 13.75h6a1.25 1.25 0 0 0 1.25-1.25V5.25z" />
+    <path d="M9.25 2.25v3h3M6.9 8.1 5.75 9.5l1.15 1.4M9.1 8.1l1.15 1.4-1.15 1.4" />
+  </Icon>
+);
+
+/** Settings kept in a file: braces. */
+export const BracesIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5.75 2.75c-1.1 0-1.6.5-1.6 1.6v1.9c0 .7-.45 1.2-1.4 1.75.95.55 1.4 1.05 1.4 1.75v1.9c0 1.1.5 1.6 1.6 1.6M10.25 2.75c1.1 0 1.6.5 1.6 1.6v1.9c0 .7.45 1.2 1.4 1.75-.95.55-1.4 1.05-1.4 1.75v1.9c0 1.1-.5 1.6-1.6 1.6" />
+  </Icon>
+);
+
+/** A test: a flask. */
+export const FlaskIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6.25 2.25h3.5M6.75 2.25v3.9L3.4 11.9c-.5.85.1 1.85 1.08 1.85h7.04c.98 0 1.58-1 1.08-1.85L9.25 6.15v-3.9M5 9.25h6" />
+  </Icon>
+);
+
+/** A picture: a frame with a hill and a sun. */
+export const ImageIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.75" />
+    <path d="m2.75 11.25 3.1-3.1a1 1 0 0 1 1.4 0l4.5 4.6M9.5 9.75l.85-.85a1 1 0 0 1 1.4 0l1.75 1.75" />
+    <circle cx="10.25" cy="5.75" r="1" />
+  </Icon>
+);
+
+/** Locked: a padlock. */
+export const LockIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.25" y="7" width="9.5" height="6.75" rx="1.5" />
+    <path d="M5.25 7V5.25a2.75 2.75 0 0 1 5.5 0V7" />
+  </Icon>
+);
+
+/** A new file: a page with a plus. */
+export const NewFileIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9.25 2.25H5A1.25 1.25 0 0 0 3.75 3.5v9A1.25 1.25 0 0 0 5 13.75h6a1.25 1.25 0 0 0 1.25-1.25V5.25z" />
+    <path d="M9.25 2.25v3h3M8 7.5v4M6 9.5h4" />
+  </Icon>
+);
+
+/** Copy: two sheets, one over the other. */
+export const CopyIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+    <path d="M10.5 5.5V3.75c0-.83-.67-1.5-1.5-1.5H3.75c-.83 0-1.5.67-1.5 1.5V9c0 .83.67 1.5 1.5 1.5H5.5" />
+  </Icon>
+);
+
+/** A second one beside it: stacked layers. */
+export const DuplicateIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m8 2.5 5.5 2.75L8 8 2.5 5.25z" />
+    <path d="m2.5 8.1 5.5 2.75 5.5-2.75M2.5 10.9 8 13.65l5.5-2.75" />
+  </Icon>
+);
+
+/** Paste: a clipboard. */
+export const PasteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10.25 3.25h1c.69 0 1.25.56 1.25 1.25v8c0 .69-.56 1.25-1.25 1.25h-6.5c-.69 0-1.25-.56-1.25-1.25v-8c0-.69.56-1.25 1.25-1.25h1" />
+    <rect x="5.75" y="2.25" width="4.5" height="2.25" rx=".75" />
+  </Icon>
+);
+
+/** A path: a chain link. */
+export const LinkIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6.9 9.1a2.5 2.5 0 0 0 3.55 0l2.1-2.1a2.5 2.5 0 0 0-3.55-3.55l-.6.6" />
+    <path d="M9.1 6.9a2.5 2.5 0 0 0-3.55 0l-2.1 2.1a2.5 2.5 0 0 0 3.55 3.55l.6-.6" />
+  </Icon>
+);
+
+/** Shown where it is: a folder with an arrow out of it. */
+export const RevealIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7.5 12.75H3.35C2.6 12.75 2 12.15 2 11.4V4.6c0-.75.6-1.35 1.35-1.35h2.35c.4 0 .77.18 1.03.48l.9 1.07h4.02c.75 0 1.35.6 1.35 1.35v1.1" />
+    <path d="M10 13.25 13.5 9.75M10.75 9.5h3v3" />
+  </Icon>
+);
+
+/** Back to before: an arrow turning back. */
+export const UndoIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5.5 3.75 2.75 6.5 5.5 9.25" />
+    <path d="M2.75 6.5h6.5a3.75 3.75 0 0 1 0 7.5H7.5" />
+  </Icon>
+);

@@ -3569,8 +3569,31 @@ body.resizing-column * {
   color: var(--faint);
 }
 
-.pane-menu kbd {
+.pane-menu kbd,
+.pane-menu .menu-keys {
+  flex: none;
   margin-left: auto;
+  padding-left: 12px;
+  height: auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: 400 11.5px var(--sans);
+  color: var(--faint);
+}
+
+.pane-menu button.danger:hover:not(:disabled),
+.pane-menu button.danger:focus-visible {
+  color: var(--err);
+}
+
+/* The menu says what it is for, in a quiet line at its top. */
+.pane-menu .menu-title {
+  padding: 5px 8px 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pane-menu hr {
@@ -6361,3 +6384,182 @@ body.resizing-column * {
 }
 .provider-art { display: block; width: 100%; height: 100%; object-fit: contain; }
 .account-brand { display: flex; align-items: center; gap: 8px; }
+
+/* ---------- The file tree ---------- */
+
+.ft-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 12px;
+}
+
+/* The tree and the preview in one card, a line between them. */
+.ft-card {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(240px, 28%, 380px) minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.ft-tree {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+  border-right: 1px solid var(--line);
+  outline: none;
+}
+
+.ft-tree.drop-root {
+  background: var(--accent-soft);
+}
+
+.ft-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ft-row {
+  gap: 6px;
+  height: 26px;
+  padding-right: 8px;
+}
+
+.ft-tree:focus .row.selected {
+  background: var(--accent-soft);
+}
+
+.ft-row.folder .name {
+  font-weight: 400;
+}
+
+.ft-row.dragging {
+  opacity: 0.5;
+}
+
+.ft-row.drop-target {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.ft-icon {
+  flex: none;
+}
+
+/* Kinds of files, in the calm mixes of the palette. */
+.ft-icon.folder {
+  color: color-mix(in srgb, var(--busy) 60%, var(--muted));
+}
+
+.ft-icon.code,
+.ft-icon.test {
+  color: color-mix(in srgb, var(--orange) 75%, var(--muted));
+}
+
+.ft-icon.config {
+  color: color-mix(in srgb, var(--ok) 65%, var(--muted));
+}
+
+.ft-icon.image {
+  color: var(--accent);
+}
+
+.ft-icon.text {
+  color: var(--muted);
+}
+
+.ft-icon.lock,
+.ft-icon.other {
+  color: var(--faint);
+}
+
+/* What git sees: a letter for a file, a dot for a folder holding changes. */
+.ft-mark {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font: 600 11.5px var(--mono);
+}
+
+.ft-mark.mod {
+  color: var(--orange);
+}
+
+.ft-mark.add {
+  color: var(--ok);
+}
+
+.ft-mark.del {
+  color: var(--err);
+}
+
+.ft-mark.ren {
+  color: var(--busy);
+}
+
+.ft-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3.5px;
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+.ft-row.editing {
+  background: transparent;
+  overflow: visible;
+}
+
+.ft-edit {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.ft-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-tiny);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.ft-input.bad {
+  border-color: var(--err);
+}
+
+/* Why a name will not do, under its field. */
+.ft-problem {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--err);
+  border-radius: var(--r-tiny);
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  color: var(--err);
+  font-size: 11.5px;
+  white-space: normal;
+}
+
+.file-menu {
+  width: 272px;
+}

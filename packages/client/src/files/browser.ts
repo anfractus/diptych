@@ -247,6 +247,37 @@ export class FileBrowser {
   }
 
   /** Reads the open folders and the preview again. */
+  /** The entry at `path` as the tree lists it now. */
+  entryRow(path: string): Extract<Row, { kind: 'entry' }> | undefined {
+    return this.entryRows().find((r) => r.path === path);
+  }
+
+  /** The names in a folder the tree has read: the root or an open folder. */
+  namesIn(folder: string): string[] | undefined {
+    return this.folders.get(folder)?.entries?.map((e) => e.name);
+  }
+
+  /**
+   * After a change made from here: opens the folders on the way to `path`,
+   * reads its folder again and selects it, when it is there.
+   */
+  async reveal(path: string): Promise<void> {
+    const parent = parentPath(path, this.sep);
+    if (!parent || (parent !== this.root && !isInside(parent, this.root, this.sep))) return;
+    const way: string[] = [];
+    for (let p: string | undefined = parent; p && isInside(p, this.root, this.sep); p = parentPath(p, this.sep)) way.unshift(p);
+    for (const p of way) {
+      if (this.expanded.has(p)) continue;
+      this.expanded.add(p);
+      await this.load(p);
+    }
+    await this.load(parent);
+    if (this.closed) return;
+    if (this.entryRows().some((r) => r.path === path)) this.select(path);
+    this.scheduleWatch();
+    this.onChange();
+  }
+
   refresh(): void {
     for (const p of this.expanded) this.toReload.add(p);
     this.reloadPreview = true;

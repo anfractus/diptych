@@ -14,6 +14,7 @@ import { cut, cutStart, formatSize, numberedLines, safeLine } from '../packages/
 import { safeText, splitLines } from '../packages/client/dist/files/text.js';
 import { FileBrowser, describeError, folderOn } from '../packages/client/dist/files/browser.js';
 import { CoreError } from '../packages/client/dist/terminal/core.js';
+import { copyName, nameProblem, sameName, stemLength } from '../packages/client/dist/files/actions.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MOCK = { file: process.execPath, args: [path.join(here, 'mock-core.mjs')] };
@@ -100,6 +101,43 @@ test('Paths of any machine are joined, split and sorted', () => {
     rows.map((r) => (r.kind === 'entry' ? `${r.depth}:${r.name}${r.expanded ? '/' : ''}` : `${r.depth}:(${r.text})`)),
     ['0:src/', '1:(Empty folder)', '0:a.txt', '0:B2.txt', '0:b10.txt'],
   );
+});
+
+test('Names for new and renamed files keep to the rules of each system, and copies are named apart', () => {
+  for (const name of ['notes.md', '.env', 'a b', 'résumé.pdf', '日本語.txt', 'x'.repeat(255)]) {
+    assert.equal(nameProblem(name, '/'), undefined, name);
+    assert.equal(nameProblem(name, '\\'), undefined, name);
+  }
+  assert.match(nameProblem('', '/'), /Give it a name/);
+  assert.match(nameProblem('   ', '/'), /Give it a name/);
+  assert.match(nameProblem('x'.repeat(256), '/'), /at most 255/);
+  assert.match(nameProblem('..', '/'), /cannot name a file/);
+  assert.match(nameProblem('a/b', '/'), /cannot hold \//);
+  assert.match(nameProblem('a\x1b[31m', '/'), /control characters/);
+  assert.match(nameProblem('abc\u202etxt.exe', '/'), /control characters/);
+  // Windows keeps more to itself; other systems take these.
+  assert.equal(nameProblem('a:b', '/'), undefined);
+  assert.equal(nameProblem('con', '/'), undefined);
+  assert.match(nameProblem('a:b', '\\'), /cannot hold :/);
+  assert.match(nameProblem('a\\b', '\\'), /cannot hold \\/);
+  assert.match(nameProblem('end.', '\\'), /cannot end with a dot or a space/);
+  assert.match(nameProblem('end ', '\\'), /cannot end with a dot or a space/);
+  assert.match(nameProblem('CON', '\\'), /kept for a device/);
+  assert.match(nameProblem('lpt1.txt', '\\'), /kept for a device/);
+  assert.equal(nameProblem('console.txt', '\\'), undefined);
+
+  assert.equal(copyName('notes.md', ['README.md'], '/'), 'notes.md');
+  assert.equal(copyName('notes.md', ['notes.md'], '/'), 'notes copy.md');
+  assert.equal(copyName('notes.md', ['notes.md', 'notes copy.md'], '/'), 'notes copy 2.md');
+  assert.equal(copyName('notes copy.md', ['notes.md', 'notes copy.md'], '/'), 'notes copy 2.md');
+  assert.equal(copyName('.env', ['.env'], '/'), '.env copy');
+  assert.equal(copyName('v1.2', ['v1.2'], '/', true), 'v1.2 copy', 'a folder keeps the dots in its name');
+  assert.equal(copyName('Notes.md', ['notes.md'], '/'), 'Notes.md', 'other systems tell case apart');
+  assert.equal(copyName('Notes.md', ['notes.md'], '\\'), 'Notes copy.md', 'Windows does not');
+  assert.ok(sameName('A.txt', 'a.txt', '\\') && !sameName('A.txt', 'a.txt', '/'));
+  assert.equal(stemLength('notes.md', false), 5);
+  assert.equal(stemLength('.env', false), 4);
+  assert.equal(stemLength('v1.2', true), 4);
 });
 
 test('File names and contents are shown, never obeyed', () => {
