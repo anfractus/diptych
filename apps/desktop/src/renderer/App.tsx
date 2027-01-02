@@ -517,7 +517,7 @@ export function App() {
     loadCatalog();
   }, [extensionsShown, loadCatalog]);
 
-  /** The search over chats, terminals and extensions (SearchPalette): the sidebar's Search and Ctrl+K open it. */
+  /** Go to an agent, space, terminal or chat (SearchPalette): the sidebar's Search and Ctrl+K open it. */
   const [searchOpen, setSearchOpen] = useState(false);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const openTermFromSearch = useCallback((ref: TermRef) => setView({ kind: 'terminal', ref }), []);
@@ -974,9 +974,11 @@ export function App() {
             { id: 'settings', title: 'Open Settings', icon: <GearIcon size={15} />, keys: `${mod()},`, run: () => api.openSettings() },
             { id: 'theme', title: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode', icon: <MoonIcon size={15} />, run: () => setTheme(theme === 'dark' ? 'light' : 'dark') },
           ]}
+          first={view.kind === 'chat' ? 'chats' : undefined}
           onClose={closeSearch}
           onOpenChat={openChat}
           onOpenTerm={openTermFromSearch}
+          onOpenSpace={openSpace}
           onOpenExt={showExtensions}
         />
       ) : null}

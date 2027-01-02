@@ -30,7 +30,7 @@ export function TermDot({ t }: { t: Term }) {
 }
 
 /** How long an agent has been as it is: <1m, 4m, 2h, 3d. */
-function sinceText(ms: number, now: number): string {
+export function sinceText(ms: number, now: number): string {
   const s = Math.max(0, (now - ms) / 1000);
   if (!Number.isFinite(s)) return '';
   if (s < 60) return '<1m';
@@ -271,7 +271,7 @@ function agentsByWorkspace(agents: Agent<Term>[]): { key: string; name: string; 
 }
 
 /** A space's tile: the first letter of its name in a color it always gets, and how many agents it has. */
-function SpaceTile({ w, agents }: { w: Workspace<Term>; agents: number }) {
+export function SpaceTile({ w, agents }: { w: Workspace<Term>; agents: number }) {
   const home = w.key === HOME_WORKSPACE;
   const last = cleanText(w.name).split('/').pop() ?? '';
   const letter = [...last.trim()][0]?.toLocaleUpperCase() ?? '?';

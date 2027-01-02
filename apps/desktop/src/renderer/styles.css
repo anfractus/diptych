@@ -1101,7 +1101,7 @@ kbd {
   flex: none;
 }
 
-/* ---------- Search (Ctrl+K): a panel over the window, the field, the kinds, the results, the keys ---------- */
+/* ---------- Search (Ctrl+K): a panel over the window, the field, the kinds, the groups and rows, the preview, the keys ---------- */
 
 .sp-backdrop {
   position: fixed;
@@ -1120,7 +1120,7 @@ kbd {
   display: flex;
   flex-direction: column;
   width: min(680px, calc(100vw - 48px));
-  max-height: min(580px, 76vh);
+  max-height: min(620px, 78vh);
   border: 1px solid var(--line-strong);
   border-radius: 14px;
   background: var(--raised);
@@ -1204,23 +1204,104 @@ kbd {
   margin-top: 4px;
 }
 
+/* A group's heading: a mark in its color, its name, how many. */
 .sp-section {
-  padding: 8px 12px 4px;
-  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-ctl);
+  font-size: 12.5px;
   font-weight: 500;
+  color: var(--muted);
+}
+
+.sp-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   color: var(--faint);
 }
 
+.sp-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 1.5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.sp-spin {
+  width: 10px;
+  height: 10px;
+  margin: 0;
+}
+
+/* The agents' headings in the sidebar's colors: the dot full, the name toned down. */
+.sp-group[data-group='blocked'] .sp-section {
+  color: var(--orange);
+}
+
+.sp-group[data-group='blocked'] .sp-dot {
+  background: var(--orange);
+}
+
+.sp-group[data-group='error'] .sp-section {
+  color: var(--err);
+}
+
+.sp-group[data-group='error'] .sp-dot {
+  background: var(--err);
+}
+
+.sp-group[data-group='done'] .sp-section {
+  color: color-mix(in srgb, var(--ok) 60%, var(--muted));
+}
+
+.sp-group[data-group='done'] .sp-dot {
+  background: var(--ok);
+}
+
+.sp-group[data-group='working'] .sp-section {
+  color: color-mix(in srgb, var(--busy) 60%, var(--muted));
+}
+
+/* The idle agents' heading folds them: it is chosen like a row. */
+.sp-fold {
+  cursor: default;
+}
+
+.sp-fold.on {
+  background: var(--active);
+  color: var(--text-2);
+}
+
+.sp-chevron {
+  flex: none;
+  margin: 0 -1px;
+  color: var(--faint);
+  transition: transform 0.12s ease-out;
+}
+
+.sp-fold.open .sp-chevron {
+  transform: rotate(90deg);
+}
+
+/* A row: its mark, its name over where it is, and at the end what it waits for and since when. */
 .sp-row {
   display: flex;
   align-items: center;
-  gap: 11px;
-  height: 36px;
-  padding: 0 8px 0 12px;
+  gap: 12px;
+  min-height: 50px;
+  padding: 6px 12px;
   border-radius: var(--r-ctl);
   color: var(--text);
-  font-size: 13.5px;
   cursor: default;
+}
+
+.sp-row.one {
+  min-height: 38px;
 }
 
 .sp-row.on {
@@ -1232,7 +1313,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  width: 22px;
+  height: 22px;
   color: var(--muted);
 }
 
@@ -1240,44 +1322,79 @@ kbd {
   color: var(--text);
 }
 
-.sp-mark {
-  width: 18px;
-  height: 18px;
-  font-size: 10px;
+.sp-icon .term-mark {
+  width: 16px;
+  height: 16px;
 }
 
-.sp-title {
+.sp-icon .agent-mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.sp-logo {
+  width: 20px;
+  height: 20px;
+  font-size: 10.5px;
+}
+
+.sp-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sp-title,
+.sp-sub {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+.sp-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
 .sp-sub {
-  color: var(--faint);
+  font-size: 12.5px;
+  color: var(--muted);
 }
 
 .sp-meta {
   flex: none;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
-.sp-state.working {
-  color: var(--busy);
+.sp-age {
+  font-variant-numeric: tabular-nums;
 }
 
-.sp-state.blocked {
+.sp-word.state-blocked {
   color: var(--orange);
 }
 
-.sp-state.done {
-  color: var(--ok);
+.sp-word.state-error {
+  color: var(--err);
 }
 
-.sp-state.error {
-  color: var(--err);
+.sp-word.state-working {
+  color: color-mix(in srgb, var(--busy) 60%, var(--muted));
+}
+
+.sp-keys {
+  border-color: transparent;
+  background: var(--active);
+  box-shadow: none;
+  color: var(--text-2);
 }
 
 .sp-enter {
@@ -1295,7 +1412,40 @@ kbd {
   color: var(--muted);
 }
 
+/* What the chosen agent said last, under the list: 14 outside, 6 between, 8 inside. */
+.sp-preview {
+  flex: none;
+  margin: 0 6px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 78px;
+  padding: 11px 14px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-ctl);
+  background: var(--canvas);
+}
+
+.sp-preview-from {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sp-preview-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+}
+
 .sp-foot {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 18px;
