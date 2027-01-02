@@ -64,7 +64,7 @@ export class FilesHub {
       if (made && this.view === made) this.schedule();
     };
     try {
-      made = kind === 'tree' ? await FileBrowser.open(link, path, onChange, select) : await ChangesView.open(link, path, onChange, select, { stages: true });
+      made = kind === 'tree' ? await FileBrowser.open(link, path, onChange, select) : await ChangesView.open(link, path, onChange, select, { stages: true, lines: true });
     } catch (err) {
       // Something else was asked for meanwhile: this answer is old news.
       if (seq !== this.openSeq) return null;

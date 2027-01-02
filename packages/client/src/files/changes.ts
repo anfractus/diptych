@@ -84,6 +84,12 @@ export interface DiffView {
   error?: string;
   /** Why there are no lines to show, when that is no error. */
   note?: string;
+  /**
+   * With `lines`: every line of the file on the side the diff goes to (what
+   * is staged, or the working folder), so the lines it left out can be shown.
+   * Unset when the file is too big, or changed since the diff was read.
+   */
+  lines?: string[];
   /** The first row in view. */
   scroll: number;
 }
@@ -124,6 +130,8 @@ export interface ChangesOptions {
    * and shows every change against the last commit.
    */
   stages?: boolean;
+  /** Read each shown file as a whole too, for `DiffView.lines`. */
+  lines?: boolean;
 }
 
 /** A file's diff as git wrote it, kept to stage its hunks from. */
@@ -137,6 +145,8 @@ interface RawDiff {
 export class ChangesView {
   readonly sep: Sep;
   readonly stages: boolean;
+  /** Each shown file is read as a whole too. */
+  readonly wholeFiles: boolean;
   branch: string | undefined;
   /** The commit checked out; undefined before the first commit. */
   head: string | undefined;
@@ -194,6 +204,7 @@ export class ChangesView {
     this.sep = sepOf(root);
     this.chan = chan;
     this.stages = options.stages === true;
+    this.wholeFiles = options.lines === true;
   }
 
   /**
@@ -475,7 +486,8 @@ export class ChangesView {
           raw = same ?? { key, text: r.stdout, parts: splitPatch(r.stdout), version: seq };
           const diff = parseDiff(r.stdout);
           const parts = this.stages && c.kind === 'modified' && !r.stdout_truncated && stageableParts(raw.parts);
-          next = { ...shown, diff, binary: diff.binary, truncated: r.stdout_truncated, version: raw.version, parts };
+          const lines = this.wholeFiles && !r.stdout_truncated ? await this.linesOf(c, diff) : undefined;
+          next = { ...shown, diff, binary: diff.binary, truncated: r.stdout_truncated, version: raw.version, parts, ...(lines ? { lines } : {}) };
         }
         raw ??= same;
       }
@@ -488,6 +500,35 @@ export class ChangesView {
     this.raw = raw;
     this.diff = next;
     this.onChange();
+  }
+
+  /**
+   * Every line of a change's file where its diff goes to: what is staged, or
+   * the working folder. Only when each line the diff shows of it is the same
+   * there, so the file did not change since; otherwise undefined.
+   */
+  private async linesOf(c: Change, diff: FileDiff): Promise<string[] | undefined> {
+    if (c.kind === 'deleted' || diff.binary || !diff.hunks.length) return undefined;
+    let text: string;
+    try {
+      if (c.side === 'staged') {
+        // Stage 0 named outright: a path such as "1:x" is never read as another stage.
+        const r = await this.git(['cat-file', 'blob', `:0:${c.path}`], PREVIEW_BYTES);
+        if (r.exit_code !== 0 || r.stdout_truncated) return undefined;
+        text = r.stdout;
+      } else {
+        const r = await (await this.channel()).request<FileReadResult>('file.read', { path: this.absolute(c.path), length: PREVIEW_BYTES });
+        if (r.read < r.size) return undefined;
+        text = r.content;
+      }
+    } catch {
+      return undefined;
+    }
+    const lines = splitLines(text);
+    for (const h of diff.hunks) {
+      for (const l of h.lines) if (l.new !== undefined && lines[l.new - 1] !== l.text) return undefined;
+    }
+    return lines;
   }
 
   // ---------- Staging and committing ----------

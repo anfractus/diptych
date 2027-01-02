@@ -368,6 +368,192 @@ export function lineDigits(diff: FileDiff): number {
   return String(most).length;
 }
 
+/**
+ * Lines of the file the diff left out, all unchanged: their numbers in the
+ * file now, and how far those are from their numbers in the last commit.
+ */
+export interface Unchanged {
+  /** The first one's number in the file now. */
+  from: number;
+  count: number;
+  /** Added to a number in the file now, it gives the number in the last commit. */
+  shift: number;
+}
+
+/** The first and last line a hunk covers on one side; with none, the line it sits after, as last. */
+function span(start: number, length: number): [number, number] {
+  return length > 0 ? [start, start + length - 1] : [start + 1, start];
+}
+
+function spans(h: Hunk): { old: [number, number]; now: [number, number] } {
+  let old = 0;
+  let now = 0;
+  for (const l of h.lines) {
+    if (l.kind !== 'add') old++;
+    if (l.kind !== 'del') now++;
+  }
+  return { old: span(h.oldStart, old), now: span(h.newStart, now) };
+}
+
+/** The lines left out above hunk `i`: after the hunk before it, or from the top of the file. */
+export function unchangedBefore(diff: FileDiff, i: number): Unchanged {
+  const h = diff.hunks[i];
+  if (!h) return { from: 1, count: 0, shift: 0 };
+  const here = spans(h);
+  const from = i > 0 ? spans(diff.hunks[i - 1]!).now[1] + 1 : 1;
+  return { from, count: Math.max(0, here.now[0] - from), shift: here.old[0] - here.now[0] };
+}
+
+/** The lines left out below the last hunk, in a file that has `total` lines now. */
+export function unchangedAfter(diff: FileDiff, total: number): Unchanged {
+  const h = diff.hunks[diff.hunks.length - 1];
+  if (!h) return { from: 1, count: Math.max(0, total), shift: 0 };
+  const last = spans(h);
+  const from = last.now[1] + 1;
+  return { from, count: Math.max(0, total - from + 1), shift: last.old[1] - last.now[1] };
+}
+
+/** A part of a line, from its first character up to, not with, its last. */
+export type Span = [number, number];
+
+const WORD = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu;
+/** Longer lines are marked as a whole: comparing their words would take too long. */
+const MAX_WORDS = 250;
+
+function wordsOf(line: string): { text: string; at: number }[] {
+  return [...line.matchAll(WORD)].map((m) => ({ text: m[0], at: m.index }));
+}
+
+/** Two lines with less than this share of their text in common are not alike. */
+const ALIKE = 0.5;
+
+/**
+ * The words that differ between a removed line and the line added in its
+ * place, in each of them. Undefined when the two have too little in common
+ * for that to help, or are too long to compare.
+ */
+export function changedWords(removed: string, added: string): [Span[], Span[]] | undefined {
+  if (removed === added) return [[], []];
+  const found = compareWords(removed, added);
+  return found && found.shared >= ALIKE ? found.spans : undefined;
+}
+
+/** How two lines compare word by word: the parts of each that differ, and the share of their text in common, 0 to 1. */
+function compareWords(removed: string, added: string): { spans: [Span[], Span[]]; shared: number } | undefined {
+  const a = wordsOf(removed);
+  const b = wordsOf(added);
+  // What the two start and end with is the same: only the middle is compared word by word.
+  let start = 0;
+  while (start < a.length && start < b.length && a[start]!.text === b[start]!.text) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end]!.text === b[b.length - 1 - end]!.text) end++;
+  const ma = a.slice(start, a.length - end);
+  const mb = b.slice(start, b.length - end);
+  if (ma.length > MAX_WORDS || mb.length > MAX_WORDS) return undefined;
+  // The longest run of words the two middles share, in order.
+  const w = mb.length + 1;
+  const table = new Uint16Array((ma.length + 1) * w);
+  for (let i = ma.length - 1; i >= 0; i--) {
+    for (let j = mb.length - 1; j >= 0; j--) {
+      table[i * w + j] = ma[i]!.text === mb[j]!.text ? table[(i + 1) * w + j + 1]! + 1 : Math.max(table[(i + 1) * w + j]!, table[i * w + j + 1]!);
+    }
+  }
+  const sameA = new Array<boolean>(ma.length).fill(false);
+  const sameB = new Array<boolean>(mb.length).fill(false);
+  for (let i = 0, j = 0; i < ma.length && j < mb.length; ) {
+    if (ma[i]!.text === mb[j]!.text) {
+      sameA[i++] = true;
+      sameB[j++] = true;
+    } else if (table[(i + 1) * w + j]! >= table[i * w + j + 1]!) i++;
+    else j++;
+  }
+  const visible = (x: { text: string }) => x.text.replace(/\s+/g, '').length;
+  const total = (words: typeof a) => words.reduce((n, x) => n + visible(x), 0);
+  const most = Math.max(total(a), total(b));
+  const shared = most ? (total(a) - total(ma.filter((_, k) => !sameA[k]))) / most : 1;
+  return { spans: [marks(ma, sameA), marks(mb, sameB)], shared };
+}
+
+/** A row of lines removed and added together: one of each, or one alone. */
+export interface LinePair {
+  removed?: number;
+  added?: number;
+  /** The two are alike: the added line is the removed one, changed. */
+  alike: boolean;
+}
+
+/** Runs with more pairs than this to weigh are paired in order. */
+const MAX_PAIRING = 400;
+
+/**
+ * Lines removed and the lines added after them, as rows: each removed line
+ * with the added line most like it, in order, so a line that only changed a
+ * little faces what it became. Lines alike to none face each other as they
+ * come, or stand alone.
+ */
+export function pairLines(removed: string[], added: string[]): LinePair[] {
+  const n = removed.length;
+  const m = added.length;
+  const out: LinePair[] = [];
+  /** Lines alike to none, between two pairs that are: they face each other in order. */
+  const loose = (dels: number[], adds: number[]) => {
+    for (let k = 0; k < Math.max(dels.length, adds.length); k++) out.push({ removed: dels[k], added: adds[k], alike: false });
+  };
+  if (n * m > MAX_PAIRING || !n || !m) {
+    loose(
+      Array.from({ length: n }, (_, k) => k),
+      Array.from({ length: m }, (_, k) => k),
+    );
+    return out;
+  }
+  const w = m + 1;
+  const like = new Float64Array(n * m);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < m; j++) {
+      const share = removed[i] === added[j] ? 1 : (compareWords(removed[i]!, added[j]!)?.shared ?? 0);
+      like[i * m + j] = share >= ALIKE ? share : 0;
+    }
+  }
+  // The most alike the pairs can be together, from each place on.
+  const best = new Float64Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const pair = like[i * m + j]! > 0 ? like[i * m + j]! + best[(i + 1) * w + j + 1]! : 0;
+      best[i * w + j] = Math.max(best[(i + 1) * w + j]!, best[i * w + j + 1]!, pair);
+    }
+  }
+  let dels: number[] = [];
+  let adds: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    const share = i < n && j < m ? like[i * m + j]! : 0;
+    if (share > 0 && best[i * w + j] === share + best[(i + 1) * w + j + 1]!) {
+      loose(dels, adds);
+      dels = [];
+      adds = [];
+      out.push({ removed: i++, added: j++, alike: true });
+    } else if (j >= m || (i < n && best[(i + 1) * w + j]! >= best[i * w + j + 1]!)) dels.push(i++);
+    else adds.push(j++);
+  }
+  loose(dels, adds);
+  return out;
+}
+
+/** The words not shared, as parts of the line: words with only spaces between them are one part. */
+function marks(words: { text: string; at: number }[], same: boolean[]): Span[] {
+  const out: Span[] = [];
+  let last = -1;
+  words.forEach((x, k) => {
+    if (same[k] || !x.text.trim()) return;
+    const joined = last >= 0 && words.slice(last + 1, k).every((y) => !y.text.trim());
+    if (joined) out[out.length - 1]![1] = x.at + x.text.length;
+    else out.push([x.at, x.at + x.text.length]);
+    last = k;
+  });
+  return out;
+}
+
 const HUNK_LINE = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 
 /**

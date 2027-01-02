@@ -244,6 +244,13 @@ export const ForwardIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** Arrows up and down: everything, top to bottom. */
+export const ExpandIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 2.5v11M5.5 5 8 2.5 10.5 5M5.5 11 8 13.5l2.5-2.5" />
+  </Icon>
+);
+
 export const ChevronLeftIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M9.75 4.75 6.5 8l3.25 3.25" />

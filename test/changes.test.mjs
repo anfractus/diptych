@@ -13,8 +13,10 @@ import { CoreChannel, findCore } from '../packages/client/dist/terminal/core.js'
 import {
   addedFile,
   changeKey,
+  changedWords,
   hunkPatch,
   lineDigits,
+  pairLines,
   parseDiff,
   parseNumstat,
   parseStatus,
@@ -22,6 +24,8 @@ import {
   splitPatch,
   splitRows,
   stageableParts,
+  unchangedAfter,
+  unchangedBefore,
   unifiedRows,
   withCounts,
 } from '../packages/client/dist/files/git.js';
@@ -289,6 +293,62 @@ test('Staged changes are told apart from the rest, and a hunk is cut out as git 
   assert.deepEqual(unifiedRows(diff).filter((r) => r.kind === 'gap').map((r) => r.hunk), [1]);
 });
 
+test('The lines a diff left out are counted, and the words that changed in a line are found', () => {
+  // Line 5 of 40 changed, and a line added after line 30.
+  const diff = parseDiff(
+    '@@ -2,7 +2,7 @@\n a2\n a3\n a4\n-a5\n+A5\n a6\n a7\n a8\n@@ -28,6 +28,7 @@ fn\n a28\n a29\n a30\n+new\n a31\n a32\n a33\n',
+  );
+  assert.deepEqual(unchangedBefore(diff, 0), { from: 1, count: 1, shift: 0 });
+  assert.deepEqual(unchangedBefore(diff, 1), { from: 9, count: 19, shift: 0 });
+  // Below the added line, a number in the file now is one more than in the last commit.
+  assert.deepEqual(unchangedAfter(diff, 41), { from: 35, count: 7, shift: -1 });
+  assert.deepEqual(unchangedAfter(diff, 34), { from: 35, count: 0, shift: -1 });
+  // Lines removed, and none added in their place: the next lines moved up.
+  const gone = parseDiff('@@ -3,4 +3,2 @@\n c3\n-c4\n-c5\n c6\n@@ -20,2 +18,2 @@\n-c20\n+C20\n c21\n');
+  assert.deepEqual(unchangedBefore(gone, 1), { from: 5, count: 13, shift: 2 });
+  // A hunk that only adds, at the top of the file: nothing is left out above it.
+  const top = parseDiff('@@ -0,0 +1,2 @@\n+x\n+y\n');
+  assert.deepEqual(unchangedBefore(top, 0), { from: 1, count: 0, shift: 0 });
+  assert.deepEqual(unchangedAfter({ hunks: [], binary: false }, 3), { from: 1, count: 3, shift: 0 });
+
+  // Only the words that differ are marked, in each line.
+  const a = '  if (s < 86400) return `${Math.floor(s / 3600)}h`;';
+  const b = '  if (s < DAY) return `${Math.floor(s / 3600)}h`;';
+  const [ma, mb] = changedWords(a, b);
+  assert.deepEqual(ma.map(([x, y]) => a.slice(x, y)), ['86400']);
+  assert.deepEqual(mb.map(([x, y]) => b.slice(x, y)), ['DAY']);
+  // Words next to each other, with only spaces between them, are one mark.
+  const [, joined] = changedWords('let name = "world";', 'let name = "big wide world";');
+  assert.deepEqual(joined.map(([x, y]) => 'let name = "big wide world";'.slice(x, y)), ['big wide']);
+  assert.deepEqual(changedWords('same', 'same'), [[], []]);
+  // Lines with too little in common changed as a whole.
+  assert.equal(changedWords('return first + last;', 'const words = String(name ?? "");'), undefined);
+  assert.equal(changedWords('x '.repeat(400), 'y '.repeat(400)), undefined);
+
+  // A removed line faces the added line most like it, even when a new line came first.
+  const rows = pairLines(
+    ['if (n < 1024) return "B";', 'if (n < 1024 * 1024) return "KB";'],
+    ['const KB = 1024;', 'if (n < KB) return "B";', 'if (n < KB * KB) return "KB";'],
+  );
+  assert.deepEqual(rows, [
+    { removed: undefined, added: 0, alike: false },
+    { removed: 0, added: 1, alike: true },
+    { removed: 1, added: 2, alike: true },
+  ]);
+  // Lines alike to none face each other as they come.
+  assert.deepEqual(pairLines(['one', 'two'], ['three']), [
+    { removed: 0, added: 0, alike: false },
+    { removed: 1, added: undefined, alike: false },
+  ]);
+  assert.deepEqual(pairLines([], ['x']), [{ removed: undefined, added: 0, alike: false }]);
+  // Long runs are paired in order, without weighing every pair.
+  const many = Array.from({ length: 30 }, (_, k) => `line ${k}`);
+  assert.deepEqual(pairLines(many, many.slice(0, 20)).slice(0, 2), [
+    { removed: 0, added: 0, alike: false },
+    { removed: 1, added: 1, alike: false },
+  ]);
+});
+
 test('A repository\'s changes are listed, shown and kept up to date', async () => {
   process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
   const dir = repository();
@@ -501,6 +561,49 @@ test('Changes are staged, unstaged and committed as they were shown, and not onc
     await assert.rejects(v.commit('Third', []), /Nothing is staged, so there is nothing to commit/);
   } finally {
     v.close();
+    link.close();
+  }
+});
+
+test('Each file shown is read as a whole too, when asked, so the lines its diff left out can be shown', async () => {
+  process.env.MOCK_CORE_STATE = tempDir('diptych-mock-core-');
+  const dir = stagingRepository();
+  const link = linkTo(MOCK);
+  const name = 'two parts [1].txt';
+  const v = await ChangesView.open(link, dir, () => undefined, undefined, { stages: true, lines: true });
+  const plain = await ChangesView.open(link, dir, () => undefined, undefined, { stages: true });
+  const shownDiff = async (view, key) => {
+    view.select(key);
+    await until(() => view.diff?.key === key && !view.diff.loading && (view.diff.diff || view.diff.error), key);
+    return view.diff;
+  };
+  try {
+    assert.equal(v.wholeFiles, true);
+    let d = await shownDiff(v, `unstaged:${name}`);
+    assert.equal(d.lines?.length, 20);
+    // Line ends of either kind are gone, as in the diff.
+    assert.equal(d.lines[9], 'line 10');
+    assert.equal(d.lines[1], 'line two');
+    assert.deepEqual(unchangedBefore(d.diff, 1), { from: 6, count: 9, shift: 0 });
+    assert.equal((await shownDiff(plain, `unstaged:${name}`)).lines, undefined);
+
+    // What is staged is read from git, not from the working folder.
+    await v.stageHunk(d.key, d.version, 0);
+    fs.writeFileSync(path.join(dir, name), fs.readFileSync(path.join(dir, name), 'utf8').replace('line 10\r\n', 'line ten\r\n'));
+    d = await shownDiff(v, `staged:${name}`);
+    assert.equal(d.lines?.[9], 'line 10');
+    assert.equal(d.lines[1], 'line two');
+    assert.equal(d.lines[17], 'line 18');
+    await until(() => v.unstaged.some((c) => c.path === name && c.added === 2), 'the new change');
+    d = await shownDiff(v, `unstaged:${name}`);
+    await until(() => v.diff?.lines?.[9] === 'line ten', 'the working folder');
+
+    // A new file is all in its diff already.
+    d = await shownDiff(v, 'unstaged:new.txt');
+    assert.equal(d.lines, undefined);
+  } finally {
+    v.close();
+    plain.close();
     link.close();
   }
 });
