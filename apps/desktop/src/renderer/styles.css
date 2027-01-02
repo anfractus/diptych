@@ -1656,6 +1656,11 @@ kbd {
   color: color-mix(in srgb, var(--busy) 60%, var(--muted));
 }
 
+/* A quiet green: the done dot's, toned down the same way. */
+.agent-group[data-state='done'] .agent-head-label {
+  color: color-mix(in srgb, var(--ok) 60%, var(--muted));
+}
+
 .agent-head-count {
   font-variant-numeric: tabular-nums;
 }
